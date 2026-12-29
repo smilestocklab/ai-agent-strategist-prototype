@@ -164,7 +164,13 @@ function sanitizeHistory(h){
       if(!isPlainObject(rec)||!ownerId){invalid=true;continue;}
       const versionOk=Number.isInteger(rec.version)&&rec.version>=1&&(!keyMatch||rec.version===Number(keyMatch[2]));
       const belongs=v=>typeof v==="string"&&new RegExp("^"+ownerId+"-[a-d]$").test(v);
-      const firstOk=isChoiceIndex(rec.first)||belongs(rec.firstChoiceId);
+      // 明示的な選択肢IDがある場合は所属検証を優先し、旧firstへのフォールバックはしない（#128）。
+      // 旧firstも併存する場合は、IDと一致しない矛盾記録を除外・退避する。
+      const hasExplicitId=rec.firstChoiceId!==undefined;
+      const hasLegacyFirst=rec.first!==undefined;
+      const firstOk=hasExplicitId
+        ? belongs(rec.firstChoiceId)&&(!hasLegacyFirst||(isChoiceIndex(rec.first)&&rec.firstChoiceId===ownerId+"-"+"abcd"[rec.first]))
+        : isChoiceIndex(rec.first);
       if(!versionOk||!firstOk){invalid=true;continue;}
       const clean={version:rec.version};
       if(belongs(rec.firstChoiceId))clean.firstChoiceId=rec.firstChoiceId;
