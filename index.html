@@ -51,6 +51,7 @@ a{color:var(--accent2)} .done{color:var(--ok);font-weight:700}
   <h2>今日の進捗 <span class="small" id="score"></span></h2>
   <div class="progress"><div id="bar"></div></div>
   <div class="small" id="status">3問解けたら、今日は完了でOK。疲れた日はそれで十分。</div>
+  <div class="small" id="saveWarning" role="alert" style="display:none;color:var(--ng);font-weight:700"></div>
   <p><button id="reset">今日の回答をリセット</button></p>
 
   <div id="quiz"></div>
@@ -137,40 +138,135 @@ const KEY="strategist-prototype-v2";
 const OLD_KEY="strategist-prototype-v1";
 function todayKey(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
 let currentDay=todayKey();
-// 履歴は消さず日ごとに保存する（#108）。破損JSONは退避してから空で起動し、既存履歴を消さない（#118②）。
+// 履歴は消さず日ごとに保存する（#108）。破損・型不正は退避してから有効分だけ残す（#118②・#122②）。
+function isPlainObject(v){return !!v&&typeof v==="object"&&!Array.isArray(v);}
+function isChoiceIndex(v){return Number.isInteger(v)&&v>=0&&v<4;}
+function isChoiceId(v){return typeof v==="string"&&/^[A-Za-z0-9_-]+-[a-d]$/.test(v);}
+// 選択肢は固定IDで記録し、回答キーは問題ID＋版にする。旧版の回答は新版の採点に混ざらない（#122①）。
+function choiceId(item,j){return item.id+"-"+"abcd"[j];}
+function recordKey(item){return item.id+"@v"+item.version;}
+function sanitizeHistory(h){
+  let invalid=false;const out={};
+  for(const [day,dayData] of Object.entries(h)){
+    if(!isPlainObject(dayData)){invalid=true;continue;}
+    const cleanDay={};
+    for(const [key,rec] of Object.entries(dayData)){
+      if(isChoiceIndex(rec)){cleanDay[key]=rec;continue;}
+      if(!isPlainObject(rec)){invalid=true;continue;}
+      const versionOk=Number.isInteger(rec.version)&&rec.version>=1;
+      const firstOk=isChoiceIndex(rec.first)||isChoiceId(rec.firstChoiceId);
+      if(!versionOk||!firstOk){invalid=true;continue;}
+      const clean={version:rec.version};
+      if(isChoiceId(rec.firstChoiceId))clean.firstChoiceId=rec.firstChoiceId;
+      else clean.first=rec.first;
+      const reviewRaw=Array.isArray(rec.reviewChoiceIds)?rec.reviewChoiceIds:(Array.isArray(rec.review)?rec.review:[]);
+      if(rec.review!==undefined&&!Array.isArray(rec.review))invalid=true;
+      if(rec.reviewChoiceIds!==undefined&&!Array.isArray(rec.reviewChoiceIds))invalid=true;
+      const reviewIds=[];
+      for(const r of reviewRaw){
+        if(isChoiceId(r))reviewIds.push(r);
+        else if(isChoiceIndex(r)&&key.includes("@v"))reviewIds.push(key.split("@v")[0]+"-"+"abcd"[r]);
+        else if(isChoiceIndex(r))reviewIds.push(key+"-"+"abcd"[r]);
+        else invalid=true;
+      }
+      clean.reviewChoiceIds=reviewIds;
+      cleanDay[key]=clean;
+    }
+    out[day]=cleanDay;
+  }
+  return {history:out,invalid};
+}
+function backupRaw(suffix,raw){
+  try{if(!localStorage.getItem(KEY+suffix))localStorage.setItem(KEY+suffix,raw);}catch(e){}
+}
 function loadHistory(){
   const raw=localStorage.getItem(KEY);
   if(!raw){
     const h={};const old=localStorage.getItem(OLD_KEY);
-    if(old){try{h.legacy=JSON.parse(old);}catch(e){localStorage.setItem(KEY+".legacy-corrupt-backup",old);}}
-    return h;
+    if(old){try{h.legacy=JSON.parse(old);}catch(e){backupRaw(".legacy-corrupt-backup",old);}}
+    return sanitizeHistory(h).history;
   }
   try{
     const h=JSON.parse(raw);
-    if(!h||typeof h!=="object"||Array.isArray(h))throw new Error("invalid shape");
-    return h;
+    if(!isPlainObject(h))throw new Error("invalid shape");
+    const {history:clean,invalid}=sanitizeHistory(h);
+    if(invalid)backupRaw(".invalid-backup",raw);
+    return clean;
   }catch(e){
-    if(!localStorage.getItem(KEY+".corrupt-backup"))localStorage.setItem(KEY+".corrupt-backup",raw);
+    backupRaw(".corrupt-backup",raw);
     return {};
   }
 }
 let history=loadHistory();
-if(!history[currentDay]||typeof history[currentDay]!=="object")history[currentDay]={};
-let state=history[currentDay];
-// 旧形式（state[番号]=選択肢番号）を初回回答として移行する（#118①）
-QUESTIONS.forEach((item,i)=>{
-  if(typeof state[i]==="number"&&!state[item.id])state[item.id]={version:item.version,first:state[i],review:[]};
-  if(typeof state[i]==="number")delete state[i];
+function ensureDay(){
+  if(!isPlainObject(history[currentDay]))history[currentDay]={};
+  return history[currentDay];
+}
+let state=ensureDay();
+// 旧形式（state[番号]=選択肢番号／state[問題ID]={version,first}）を、版が一致する場合だけ
+// ID＋版キー＋選択肢固定IDへ移行する。版が違う旧回答はそのまま残し、採点には使わない（#122①）。
+function migrateState(){
+  QUESTIONS.forEach((item,i)=>{
+    const key=recordKey(item);
+    const toId=v=>isChoiceId(v)?v:choiceId(item,v);
+    if(isChoiceIndex(state[i])&&!state[key]){
+      state[key]={version:item.version,firstChoiceId:choiceId(item,state[i]),reviewChoiceIds:[]};
+    }
+    if(isChoiceIndex(state[i]))delete state[i];
+    const old=state[item.id];
+    if(isPlainObject(old)&&old.version===item.version){
+      if(!state[key]){
+        state[key]={version:item.version,
+          firstChoiceId:toId(old.firstChoiceId!==undefined?old.firstChoiceId:old.first),
+          reviewChoiceIds:Array.isArray(old.reviewChoiceIds)?old.reviewChoiceIds.slice():[]};
+      }
+      delete state[item.id];
+    }
+    const rec=state[key];
+    if(isPlainObject(rec)&&rec.firstChoiceId===undefined&&isChoiceIndex(rec.first)){
+      rec.firstChoiceId=choiceId(item,rec.first);delete rec.first;
+    }
+    if(isPlainObject(rec)&&!Array.isArray(rec.reviewChoiceIds))rec.reviewChoiceIds=[];
+  });
+}
+migrateState();
+let lastSaveOk=true;
+function save(){
+  history[currentDay]=state;
+  try{
+    localStorage.setItem(KEY,JSON.stringify(history));
+    lastSaveOk=true;
+    const w=document.getElementById("saveWarning");
+    if(w){w.style.display="none";w.textContent="";}
+    return true;
+  }catch(e){
+    // 保存できていないのに「保存」と見せない（#122②）
+    lastSaveOk=false;
+    const w=document.getElementById("saveWarning");
+    if(w){w.style.display="block";w.textContent="⚠️ 回答を保存できませんでした。この画面を閉じると回答が消える可能性があります。空き容量などを確認してください。";}
+    return false;
+  }
+}
+// 複数タブ競合対策：回答前に保存済み最新状態を読み直し、他タブの回答を上書きしない（#122③）。
+// 前回保存に失敗している場合はメモリ上の回答を失わないよう読み直さない。
+function reloadFromStorage(){
+  if(!lastSaveOk)return;
+  history=loadHistory();
+  state=ensureDay();
+  migrateState();
+}
+window.addEventListener("storage",e=>{
+  if(e.key===KEY){reloadFromStorage();render();}
 });
-function save(){history[currentDay]=state;try{localStorage.setItem(KEY,JSON.stringify(history));}catch(e){}}
 // 開いたまま日付をまたいだら、新しい日の分に切り替える（前日の履歴は保持）（#118②）
 function checkDayRollover(){
   const t=todayKey();
   if(t!==currentDay){
     save();
     currentDay=t;
-    if(!history[currentDay]||typeof history[currentDay]!=="object")history[currentDay]={};
-    state=history[currentDay];
+    reloadFromStorage();
+    state=ensureDay();
+    migrateState();
     render();
   }
 }
@@ -188,14 +284,16 @@ QUESTIONS.forEach((item,i)=>{
     const b=document.createElement("button");b.className="choice";b.textContent="ABCD"[j]+". "+c;
     b.onclick=()=>{
       checkDayRollover();
-      const rec=state[item.id];
-      if(!rec||typeof rec.first!=="number"){
-        // 初回回答はここで確定し、以後上書きしない（#118①）
-        state[item.id]={version:item.version,first:j,review:[]};
+      reloadFromStorage();
+      const key=recordKey(item);
+      const rec=state[key];
+      if(!rec||!isChoiceId(rec.firstChoiceId)){
+        // 初回回答はID＋版キーで確定し、以後上書きしない（#118①・#122①）
+        state[key]={version:item.version,firstChoiceId:choiceId(item,j),reviewChoiceIds:[]};
       }else{
         // 再選択は再学習として別に記録し、初回正答には影響させない
-        if(!Array.isArray(rec.review))rec.review=[];
-        rec.review.push(j);
+        if(!Array.isArray(rec.reviewChoiceIds))rec.reviewChoiceIds=[];
+        rec.reviewChoiceIds.push(choiceId(item,j));
       }
       save();render();
     };
@@ -210,19 +308,21 @@ function render(){
   let answered=0,correct=0;
   const cards=quiz.querySelectorAll(".card");
   QUESTIONS.forEach((item,i)=>{
-    const rec=state[item.id];
-    const first=(rec&&typeof rec.first==="number")?rec.first:undefined;
+    // 現在の版のキーだけを採点する。旧版の回答は混ざらない（#122①）
+    const rec=state[recordKey(item)];
+    const firstId=(rec&&isChoiceId(rec.firstChoiceId))?rec.firstChoiceId:undefined;
+    const answerId=choiceId(item,item.answer);
     const btns=cards[i].querySelectorAll(".choice");
     btns.forEach((b,j)=>{b.classList.remove("correct","wrong");
-      if(first!==undefined){if(j===item.answer)b.classList.add("correct");
-        else if(j===first)b.classList.add("wrong");}});
-    document.getElementById("exp"+i).classList.toggle("show",first!==undefined);
+      if(firstId!==undefined){if(choiceId(item,j)===answerId)b.classList.add("correct");
+        else if(choiceId(item,j)===firstId)b.classList.add("wrong");}});
+    document.getElementById("exp"+i).classList.toggle("show",firstId!==undefined);
     const note=document.getElementById("reviewNote"+i);
     if(note){
-      const review=(rec&&Array.isArray(rec.review))?rec.review:[];
+      const review=(rec&&Array.isArray(rec.reviewChoiceIds))?rec.reviewChoiceIds:[];
       note.textContent=review.length?`再学習で選び直し ${review.length}回（初回回答は保持され、正答率には影響しません）`:"";
     }
-    if(first!==undefined){answered++;if(first===item.answer)correct++;}
+    if(firstId!==undefined){answered++;if(firstId===answerId)correct++;}
   });
   document.getElementById("bar").style.width=(answered/QUESTIONS.length*100)+"%";
   // 最低達成（3問）と初回正答率を分けて表示する（#118④の一部）
@@ -231,9 +331,9 @@ function render(){
   if(answered>=3&&answered<QUESTIONS.length)st.innerHTML='<span class="done">今日の分は完了（最低達成3問クリア）。続きはいつでも。</span> 続けられそうならそのままどうぞ。';
   else if(answered===QUESTIONS.length)st.innerHTML='<span class="done">今日の通勤分、完了！おつかれさま。</span> 誤答は数日後の復習キューへ回す設計（次版）。';
   else st.textContent="3問解けたら、今日は完了でOK。疲れた日はそれで十分。";
-  if(answered>0)document.getElementById("welcome").textContent="おかえり。続きから再開できるよ（回答はこの端末に保存）。";
+  if(answered>0)document.getElementById("welcome").textContent=lastSaveOk?"おかえり。続きから再開できるよ（回答はこの端末に保存）。":"おかえり。回答はまだ保存できていません（上の警告を見てね）。";
 }
-document.getElementById("reset").onclick=()=>{checkDayRollover();state={};save();render();};
+document.getElementById("reset").onclick=()=>{checkDayRollover();reloadFromStorage();state={};save();render();};
 const mc=document.getElementById("modeCommute"),ms=document.getElementById("modeSerious");
 mc.onclick=()=>{mc.classList.add("active");ms.classList.remove("active");document.getElementById("seriousNote").style.display="none";};
 ms.onclick=()=>{ms.classList.add("active");mc.classList.remove("active");document.getElementById("seriousNote").style.display="block";};
