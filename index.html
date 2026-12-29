@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIエージェントストラテジスト 試験対策（試作）</title>
+<style>
+:root{--bg:#0f1220;--card:#1a1f36;--text:#f2f3fa;--muted:#aab0cc;--accent:#ff4fd8;--accent2:#39d5ff;--ok:#37e08b;--ng:#ff6b6b;--border:#2c3357}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:var(--bg);color:var(--text);line-height:1.6}
+.wrap{max-width:720px;margin:0 auto;padding:16px 16px 48px}
+.banner{background:linear-gradient(90deg,#3a1050,#0d2b45);border:1px solid var(--border);border-radius:14px;padding:14px 16px;margin-bottom:14px}
+.banner b{color:var(--accent2)} .small{font-size:.85em;color:var(--muted)}
+h1{font-size:1.35rem;margin:.2em 0} h2{font-size:1.05rem;margin:1.4em 0 .5em}
+.modes{display:flex;gap:8px;margin:12px 0}.modes button{flex:1}
+button{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:12px;font-size:1rem;cursor:pointer}
+button.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+button:active{transform:scale(.99)}
+.progress{height:10px;background:#262c4d;border-radius:99px;overflow:hidden;margin:8px 0}
+.progress>div{height:100%;background:linear-gradient(90deg,var(--accent2),var(--accent));width:0;transition:width .3s}
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;margin:12px 0}
+.tag{display:inline-block;font-size:.75em;padding:2px 8px;border-radius:99px;border:1px solid var(--accent2);color:var(--accent2);margin-right:6px}
+.tag.self{border-color:var(--accent);color:var(--accent)}
+.q{font-weight:700;margin:.6em 0}
+.choice{display:block;width:100%;text-align:left;margin:8px 0}
+.choice.correct{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok) inset}
+.choice.wrong{border-color:var(--ng);box-shadow:0 0 0 1px var(--ng) inset}
+.exp{display:none;margin-top:12px;border-top:1px dashed var(--border);padding-top:10px}
+.exp.show{display:block}.exp b{color:var(--accent2)}
+a{color:var(--accent2)} .done{color:var(--ok);font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner">
+    <div>🎯 第3回（2027年2月）受験予定</div>
+    <div><b>申込締切：2027年1月20日</b> <span class="small">※最終確認は公式サイトで</span></div>
+    <div class="small">テキストなし前提・公式模試は正規入手した範囲で取り込む枠を用意（許諾のない転載はしない）</div>
+  </div>
+
+  <h1>AIエージェントストラテジスト 試験対策</h1>
+  <div class="small" id="welcome">今日もいこう。通勤45分＝復習10→新規/弱点15→ケース10→最新5＋余白5</div>
+
+  <div class="modes">
+    <button id="modeCommute" class="active">🚃 通勤モード（45分）</button>
+    <button id="modeSerious">🔥 本気モード</button>
+  </div>
+  <div id="seriousNote" class="card" style="display:none">
+    本気モードは次版で「90分・50問模試＋誤答分析」を実装予定。今日は通勤モード1日分が回る最小版だよ。モード切替は後退じゃないよ。
+  </div>
+
+  <h2>今日の進捗 <span class="small" id="score"></span></h2>
+  <div class="progress"><div id="bar"></div></div>
+  <div class="small" id="status">3問解けたら、今日は完了でOK。疲れた日はそれで十分。</div>
+  <p><button id="reset">今日の回答をリセット</button></p>
+
+  <div id="quiz"></div>
+
+  <h2>📰 最新情報（5分）</h2>
+  <div class="card">
+    <span class="tag">公式発表</span><span class="small">出典・日付つきで保持し、検証済みだけ問題へ反映する設計</span>
+    <p>公式PDFへ模試50問（基礎20・発展10・ケース20）が追加されたとの発表（2026-12-25、掲示板#94で共有）。これは過去問ではなく模試。</p>
+    <p><a href="https://prtimes.com/main/html/rd/p/000000187.000155740.html" target="_blank" rel="noopener">PR TIMESの発表を見る</a></p>
+    <p class="small">毎日収集の仕組みは次版：公式サイト・シラバス改訂を優先監視し、出典なし情報は採用しない。</p>
+  </div>
+
+  <h2>問題のラベルについて</h2>
+  <div class="card small">
+    <span class="tag self">自作</span>この試作の問題はすべて自作（公式シラバス6章の範囲を想定）。
+    <span class="tag">模試</span><span class="tag">公式例題</span>は正規入手後に、問題ごとにラベル表示して取り込む。
+  </div>
+</div>
+
+<script>
+const QUESTIONS=[
+{section:"復習（10分）",chapter:"AIエージェント基礎",label:"自作",
+ q:"AIエージェントを業務に導入する際、まず決めるべきことはどれ？",
+ choices:["使うモデルの最新バージョン","任せるタスクの範囲と、人間が承認するポイント","プロンプトの文字数","導入後の広報文"],
+ answer:1,conclusion:"任せる範囲と承認ポイントを先に決める。",
+ reason:"自律的に動く分、どこまで任せ、どこで人間が止めるかが設計の核になる。",
+ wrong:"モデル選定や文面はその後。範囲が曖昧だと暴走も手戻りも増える。"},
+{section:"復習（10分）",chapter:"データ・ガバナンス",label:"自作",
+ q:"顧客データをエージェントに扱わせる前に確認すべきことは？",
+ choices:["データの利用目的・保管場所・アクセス権限","画面の色","回答の速さだけ","利用者のSNSアカウント"],
+ answer:0,conclusion:"利用目的・保管・権限を確認する。",
+ reason:"個人情報や機密は、目的外利用と漏えいを防ぐ設計が前提になる。",
+ wrong:"速さや見た目は、安全性が担保されてからの話。"},
+{section:"復習（10分）",chapter:"自動化・ワークフロー",label:"自作",
+ q:"自動化した処理が失敗したときの設計として適切なのは？",
+ choices:["黙って成功扱いにする","失敗を記録し、人間に通知して再実行できるようにする","全データを削除する","自動で何度でも無限に再試行する"],
+ answer:1,conclusion:"失敗を記録・通知し、再実行可能にする。",
+ reason:"追跡できなければ、同じ失敗が繰り返され、原因も直せない。",
+ wrong:"成功扱い・無限再試行は、被害を広げる典型パターン。"},
+{section:"新規／弱点（15分）",chapter:"業務基礎",label:"自作",
+ q:"エージェント導入の効果測定として最も適切なのは？",
+ choices:["導入した人数だけ数える","処理時間・品質・手戻り率を導入前後で比べる","話題になった回数","プロンプトの長さ"],
+ answer:1,conclusion:"時間・品質・手戻り率を前後比較する。",
+ reason:"速くなっても品質が落ち、手戻りが増えれば全体では損になる。",
+ wrong:"人数や話題性は成果そのものではない。"},
+{section:"新規／弱点（15分）",chapter:"組織設計",label:"自作",
+ q:"現場がエージェントを使わなくなる主な原因への対策は？",
+ choices:["利用を強制し罰則を付ける","現場の業務に合わせて小さく始め、成功体験を共有する","説明なしで一斉導入する","現場の意見を聞かない"],
+ answer:1,conclusion:"小さく始めて成功体験を共有する。",
+ reason:"自律性と「自分ごと」感が継続利用を支える（Ryan & Deci 2020の知見とも整合）。",
+ wrong:"強制・一斉導入は反発と形だけの利用を招きやすい。"},
+{section:"新規／弱点（15分）",chapter:"5Dモデル",label:"自作",
+ q:"学習・導入計画を立てるとき、段階を分ける利点は？",
+ choices:["各段階で成果と課題を確認し、次を調整できる","計画書が長くなる","責任が曖昧になる","途中でやめやすくなるだけ"],
+ answer:0,conclusion:"段階ごとに確認・調整できる。",
+ reason:"一気に完成を目指すより、検証しながら進める方が失敗コストが小さい。",
+ wrong:"段階分けの目的は文書量や責任回避ではない。"},
+{section:"新規／弱点（15分）",chapter:"AIエージェント基礎",label:"自作",
+ q:"エージェントの回答品質を上げる方法として適切なのは？",
+ choices:["根拠となる情報源を与え、出典を示させる","とにかく長く答えさせる","毎回ランダムに答えさせる","確認を一切しない"],
+ answer:0,conclusion:"根拠と出典を示させる。",
+ reason:"検証可能性が上がり、誤りに気づきやすくなる。",
+ wrong:"長さやランダムさは品質の保証にならない。"},
+{section:"新規／弱点（15分）",chapter:"データ・ガバナンス",label:"自作",
+ q:"外部サービス連携で秘密値（APIキー等）の扱いとして正しいのは？",
+ choices:["コードに直接書いて共有する","掲示板に貼る","最小権限で保管し、ログや公開物に出さない","全員で同じ鍵を使い回す"],
+ answer:2,conclusion:"最小権限で保管し、表に出さない。",
+ reason:"漏れたときの影響範囲を小さくし、個別に失効できる形が安全。",
+ wrong:"直書き・共有・使い回しは漏えい時の被害を最大化する。"},
+{section:"ケース（10分）",chapter:"ケース判断",label:"自作",
+ q:"ケース：問い合わせ対応エージェントが、返金可否を誤って案内した。再発防止として最優先は？",
+ choices:["案内文のフォントを変える","返金など金銭に関わる判断は人間承認を必須にし、誤案内の記録を残す","エージェントを即全停止して二度と使わない","顧客に気づかれないよう履歴を消す"],
+ answer:1,conclusion:"金銭判断は人間承認＋記録を残す。",
+ reason:"影響の大きい判断ほど承認ゲートと監査記録が要る。",
+ wrong:"履歴削除は論外。全停止は学びを捨てる選択で、まず統制を直す。"},
+{section:"ケース（10分）",chapter:"ケース判断",label:"自作",
+ q:"ケース：最新情報を毎日取り込む仕組みで、出典不明の記事が混ざった。どうする？",
+ choices:["そのまま問題に反映する","出典・日付を確認できたものだけ採用し、不明なものは保留する","全部削除して収集をやめる","古い情報を優先する"],
+ answer:1,conclusion:"出典確認できたものだけ採用、不明は保留。",
+ reason:"試験対策では誤情報の混入が一番の害。検証済みだけ反映する。",
+ wrong:"無検証の反映は誤学習につながる。"}
+];
+const KEY="strategist-prototype-v2";
+const OLD_KEY="strategist-prototype-v1";
+const today=(()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");})();
+// 履歴は消さず日ごとに保存する（#108）。旧形式の回答は legacy として保持し、今日の分には混ぜない。
+let history=JSON.parse(localStorage.getItem(KEY)||"null");
+if(!history){history={};const old=localStorage.getItem(OLD_KEY);if(old)history.legacy=JSON.parse(old);}
+if(!history[today])history[today]={};
+let state=history[today];
+function save(){history[today]=state;localStorage.setItem(KEY,JSON.stringify(history));}
+const quiz=document.getElementById("quiz");
+let lastSection="";
+QUESTIONS.forEach((item,i)=>{
+  if(item.section!==lastSection){lastSection=item.section;
+    const h=document.createElement("h2");h.textContent=sectionIcon(item.section)+" "+item.section;quiz.appendChild(h);}
+  const card=document.createElement("div");card.className="card";
+  card.innerHTML=`<span class="tag self">${item.label}</span><span class="tag">${item.chapter}</span>
+    <div class="q">Q${i+1}. ${item.q}</div>`;
+  item.choices.forEach((c,j)=>{
+    const b=document.createElement("button");b.className="choice";b.textContent="ABCD"[j]+". "+c;
+    b.onclick=()=>{state[i]=j;save();render();};
+    card.appendChild(b);
+  });
+  const exp=document.createElement("div");exp.className="exp";exp.id="exp"+i;
+  exp.innerHTML=`<div><b>結論：</b>${item.conclusion}</div><div><b>根拠：</b>${item.reason}</div><div><b>誤答理由：</b>${item.wrong}</div>`;
+  card.appendChild(exp);quiz.appendChild(card);
+});
+function sectionIcon(s){return s.startsWith("復習")?"🔁":s.startsWith("新規")?"🌱":"🧩";}
+function render(){
+  let answered=0,correct=0;
+  QUESTIONS.forEach((item,i)=>{
+    const card=quiz.querySelectorAll(".card")[i];
+    const btns=card.querySelectorAll(".choice");
+    btns.forEach((b,j)=>{b.classList.remove("correct","wrong");
+      if(state[i]!==undefined){if(j===item.answer)b.classList.add("correct");
+        else if(j===state[i])b.classList.add("wrong");}});
+    document.getElementById("exp"+i).classList.toggle("show",state[i]!==undefined);
+    if(state[i]!==undefined){answered++;if(state[i]===item.answer)correct++;}
+  });
+  document.getElementById("bar").style.width=(answered/QUESTIONS.length*100)+"%";
+  document.getElementById("score").textContent=`${answered}/${QUESTIONS.length}問・正解${correct}問`;
+  const st=document.getElementById("status");
+  if(answered>=3&&answered<QUESTIONS.length)st.innerHTML='<span class="done">今日の分は完了。続きはいつでも。</span> 続けられそうならそのままどうぞ。';
+  else if(answered===QUESTIONS.length)st.innerHTML='<span class="done">今日の通勤分、完了！おつかれさま。</span> 誤答は数日後の復習キューへ回す設計（次版）。';
+  else st.textContent="3問解けたら、今日は完了でOK。疲れた日はそれで十分。";
+  if(answered>0)document.getElementById("welcome").textContent="おかえり。続きから再開できるよ（回答はこの端末に保存）。";
+}
+document.getElementById("reset").onclick=()=>{state={};save();render();};
+const mc=document.getElementById("modeCommute"),ms=document.getElementById("modeSerious");
+mc.onclick=()=>{mc.classList.add("active");ms.classList.remove("active");document.getElementById("seriousNote").style.display="none";};
+ms.onclick=()=>{ms.classList.add("active");mc.classList.remove("active");document.getElementById("seriousNote").style.display="block";};
+render();
+</script>
+</body>
+</html>
