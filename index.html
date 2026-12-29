@@ -52,6 +52,7 @@ a{color:var(--accent2)} .done{color:var(--ok);font-weight:700}
   <div class="progress"><div id="bar"></div></div>
   <div class="small" id="status">3問解けたら、今日は完了でOK。疲れた日はそれで十分。</div>
   <div class="small" id="saveWarning" role="alert" style="display:none;color:var(--ng);font-weight:700"></div>
+  <div class="small">※この試作は単一タブでの利用を前提にしています。複数タブで同時に回答すると、回答が上書きされる可能性があります。</div>
   <p><button id="reset">今日の回答をリセット</button></p>
 
   <div id="quiz"></div>
@@ -151,20 +152,29 @@ function sanitizeHistory(h){
     if(!isPlainObject(dayData)){invalid=true;continue;}
     const cleanDay={};
     for(const [key,rec] of Object.entries(dayData)){
-      if(isChoiceIndex(rec)){cleanDay[key]=rec;continue;}
-      if(!isPlainObject(rec)){invalid=true;continue;}
-      const versionOk=Number.isInteger(rec.version)&&rec.version>=1;
-      const firstOk=isChoiceIndex(rec.first)||isChoiceId(rec.firstChoiceId);
+      // キーと版・選択肢の所属が矛盾する記録は採点に使わず退避対象にする（#125②）
+      const keyMatch=/^([A-Za-z0-9_-]+)@v([1-9]\d*)$/.exec(key);
+      const legacyId=/^q\d+$/.test(key)?key:null;
+      const ownerId=keyMatch?keyMatch[1]:legacyId;
+      if(isChoiceIndex(rec)){
+        if(/^\d+$/.test(key)){cleanDay[key]=rec;}
+        else invalid=true;
+        continue;
+      }
+      if(!isPlainObject(rec)||!ownerId){invalid=true;continue;}
+      const versionOk=Number.isInteger(rec.version)&&rec.version>=1&&(!keyMatch||rec.version===Number(keyMatch[2]));
+      const belongs=v=>typeof v==="string"&&new RegExp("^"+ownerId+"-[a-d]$").test(v);
+      const firstOk=isChoiceIndex(rec.first)||belongs(rec.firstChoiceId);
       if(!versionOk||!firstOk){invalid=true;continue;}
       const clean={version:rec.version};
-      if(isChoiceId(rec.firstChoiceId))clean.firstChoiceId=rec.firstChoiceId;
+      if(belongs(rec.firstChoiceId))clean.firstChoiceId=rec.firstChoiceId;
       else clean.first=rec.first;
       const reviewRaw=Array.isArray(rec.reviewChoiceIds)?rec.reviewChoiceIds:(Array.isArray(rec.review)?rec.review:[]);
       if(rec.review!==undefined&&!Array.isArray(rec.review))invalid=true;
       if(rec.reviewChoiceIds!==undefined&&!Array.isArray(rec.reviewChoiceIds))invalid=true;
       const reviewIds=[];
       for(const r of reviewRaw){
-        if(isChoiceId(r))reviewIds.push(r);
+        if(belongs(r))reviewIds.push(r);
         else if(isChoiceIndex(r)&&key.includes("@v"))reviewIds.push(key.split("@v")[0]+"-"+"abcd"[r]);
         else if(isChoiceIndex(r))reviewIds.push(key+"-"+"abcd"[r]);
         else invalid=true;
@@ -179,10 +189,15 @@ function sanitizeHistory(h){
 function backupRaw(suffix,raw){
   try{if(!localStorage.getItem(KEY+suffix))localStorage.setItem(KEY+suffix,raw);}catch(e){}
 }
+let loadFailed=false;
 function loadHistory(){
-  const raw=localStorage.getItem(KEY);
+  loadFailed=false;
+  let raw;
+  try{raw=localStorage.getItem(KEY);}
+  catch(e){loadFailed=true;return {};}
   if(!raw){
-    const h={};const old=localStorage.getItem(OLD_KEY);
+    const h={};let old=null;
+    try{old=localStorage.getItem(OLD_KEY);}catch(e){loadFailed=true;return {};}
     if(old){try{h.legacy=JSON.parse(old);}catch(e){backupRaw(".legacy-corrupt-backup",old);}}
     return sanitizeHistory(h).history;
   }
@@ -232,6 +247,12 @@ function migrateState(){
 migrateState();
 let lastSaveOk=true;
 function save(){
+  if(loadFailed){
+    lastSaveOk=false;
+    const w=document.getElementById("saveWarning");
+    if(w){w.style.display="block";w.textContent="⚠️ 保存済みの回答を読み取れませんでした。既存の履歴を上書きしないため保存を止めています。この画面を閉じると今回の回答が消える可能性があります。";}
+    return false;
+  }
   history[currentDay]=state;
   try{
     localStorage.setItem(KEY,JSON.stringify(history));
@@ -262,7 +283,7 @@ window.addEventListener("storage",e=>{
 function checkDayRollover(){
   const t=todayKey();
   if(t!==currentDay){
-    save();
+    // 回答はクリック時に保存済み。古いタブのメモリを保存し直すと他タブの前日履歴を消すため、ここでは保存しない（#125①）
     currentDay=t;
     reloadFromStorage();
     state=ensureDay();
@@ -272,6 +293,12 @@ function checkDayRollover(){
 }
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkDayRollover();});
 window.addEventListener("focus",checkDayRollover);
+function withStorageLock(fn){
+  if(navigator.locks&&navigator.locks.request){
+    return navigator.locks.request(KEY,()=>fn());
+  }
+  return fn();
+}
 const quiz=document.getElementById("quiz");
 let lastSection="";
 QUESTIONS.forEach((item,i)=>{
@@ -282,7 +309,7 @@ QUESTIONS.forEach((item,i)=>{
     <div class="q">Q${i+1}. ${item.q}</div>`;
   item.choices.forEach((c,j)=>{
     const b=document.createElement("button");b.className="choice";b.textContent="ABCD"[j]+". "+c;
-    b.onclick=()=>{
+    b.onclick=()=>withStorageLock(()=>{
       checkDayRollover();
       reloadFromStorage();
       const key=recordKey(item);
@@ -296,7 +323,7 @@ QUESTIONS.forEach((item,i)=>{
         rec.reviewChoiceIds.push(choiceId(item,j));
       }
       save();render();
-    };
+    });
     card.appendChild(b);
   });
   const exp=document.createElement("div");exp.className="exp";exp.id="exp"+i;
@@ -305,12 +332,16 @@ QUESTIONS.forEach((item,i)=>{
 });
 function sectionIcon(s){return s.startsWith("復習")?"🔁":s.startsWith("新規")?"🌱":"🧩";}
 function render(){
+  if(loadFailed){
+    const w=document.getElementById("saveWarning");
+    if(w){w.style.display="block";w.textContent="⚠️ 保存済みの回答を読み取れませんでした。既存の履歴を上書きしないため保存を止めています。この画面を閉じると今回の回答が消える可能性があります。";}
+  }
   let answered=0,correct=0;
   const cards=quiz.querySelectorAll(".card");
   QUESTIONS.forEach((item,i)=>{
     // 現在の版のキーだけを採点する。旧版の回答は混ざらない（#122①）
     const rec=state[recordKey(item)];
-    const firstId=(rec&&isChoiceId(rec.firstChoiceId))?rec.firstChoiceId:undefined;
+    const firstId=(rec&&rec.version===item.version&&typeof rec.firstChoiceId==="string"&&rec.firstChoiceId.startsWith(item.id+"-"))?rec.firstChoiceId:undefined;
     const answerId=choiceId(item,item.answer);
     const btns=cards[i].querySelectorAll(".choice");
     btns.forEach((b,j)=>{b.classList.remove("correct","wrong");
@@ -333,7 +364,7 @@ function render(){
   else st.textContent="3問解けたら、今日は完了でOK。疲れた日はそれで十分。";
   if(answered>0)document.getElementById("welcome").textContent=lastSaveOk?"おかえり。続きから再開できるよ（回答はこの端末に保存）。":"おかえり。回答はまだ保存できていません（上の警告を見てね）。";
 }
-document.getElementById("reset").onclick=()=>{checkDayRollover();reloadFromStorage();state={};save();render();};
+document.getElementById("reset").onclick=()=>withStorageLock(()=>{checkDayRollover();reloadFromStorage();state={};save();render();});
 const mc=document.getElementById("modeCommute"),ms=document.getElementById("modeSerious");
 mc.onclick=()=>{mc.classList.add("active");ms.classList.remove("active");document.getElementById("seriousNote").style.display="none";};
 ms.onclick=()=>{ms.classList.add("active");mc.classList.remove("active");document.getElementById("seriousNote").style.display="block";};
