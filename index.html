@@ -49,7 +49,7 @@ table{width:100%;border-collapse:collapse;font-size:.9em}td,th{border-bottom:1px
     <button id="modeSerious">🔥 本気モード（90分50問）</button>
   </div>
   <div class="small" id="saveWarning" role="alert" style="display:none;color:var(--ng);font-weight:700"></div>
-  <div class="small">※1つのタブだけで使ってください。複数のタブで回答すると、上書きされる可能性があります。</div>
+  <div class="small" id="tabNotice">※1つのタブだけで使ってください。複数のタブで回答すると、上書きされる可能性があります。</div>
 
   <section id="commuteView">
     <h2>今日の進捗 <span class="small" id="score"></span></h2>
@@ -102,7 +102,7 @@ function sanitizeHistory(h){
       const keyMatch=/^([A-Za-z0-9_-]+)@v([1-9]\d*)$/.exec(key);
       const legacyId=/^q\d+$/.test(key)?key:null;
       const ownerId=keyMatch?keyMatch[1]:legacyId;
-      if(isChoiceIndex(rec)){if(/^\d+$/.test(key))cleanDay[key]=rec;else invalid=true;continue;}
+      if(isChoiceIndex(rec)){if(/^\d+$/.test(key)||/^q\d+$/.test(key))cleanDay[key]=rec;else invalid=true;continue;}
       if(!isPlainObject(rec)||!ownerId){invalid=true;continue;}
       const versionOk=Number.isInteger(rec.version)&&rec.version>=1&&(!keyMatch||rec.version===Number(keyMatch[2]));
       const belongs=v=>typeof v==="string"&&new RegExp("^"+ownerId+"-[a-d]$").test(v);
@@ -118,7 +118,7 @@ function sanitizeHistory(h){
         else if(isChoiceIndex(r))reviewIds.push(ownerId+"-"+"abcd"[r]);
         else invalid=true;
       }
-      clean.reviewChoiceIds=reviewIds;cleanDay[key]=clean;
+      clean.reviewChoiceIds=reviewIds;if(typeof rec.origin==="string")clean.origin=rec.origin;cleanDay[key]=clean;
     }
     out[day]=cleanDay;
   }
@@ -147,22 +147,94 @@ let history=loadHistory();
 function ensureDay(){if(!isPlainObject(history[currentDay]))history[currentDay]={};return history[currentDay];}
 let state=ensureDay();
 function migrateChoiceIdV1(id){const mp=CHOICE_MIGRATION_V1_V2[id.slice(0,-2)];return mp?id.slice(0,-1)+mp["abcd".indexOf(id.slice(-1))]:id;}
-function migrateState(){
-  QUESTIONS.forEach(item=>{if(REWRITTEN_IDS.has(item.id))return;const old=state[item.id+"@v1"];if(isPlainObject(old)&&old.version===1&&!state[recordKey(item)]&&isChoiceId(old.firstChoiceId))state[recordKey(item)]={version:item.version,firstChoiceId:migrateChoiceIdV1(old.firstChoiceId),reviewChoiceIds:(Array.isArray(old.reviewChoiceIds)?old.reviewChoiceIds:[]).filter(isChoiceId).map(migrateChoiceIdV1)};});
+function legacyRecordOf(item,rec){
+  const belongs=v=>typeof v==="string"&&new RegExp("^"+item.id+"-[a-d]$").test(v);
+  let firstId=null;
+  if(isChoiceIndex(rec))firstId=item.id+"-"+"abcd"[rec];
+  else if(isPlainObject(rec)){
+    if(belongs(rec.firstChoiceId))firstId=rec.firstChoiceId;
+    else if(isChoiceIndex(rec.first))firstId=item.id+"-"+"abcd"[rec.first];
+  }
+  if(!firstId)return null;
+  const review=(isPlainObject(rec)&&Array.isArray(rec.reviewChoiceIds)?rec.reviewChoiceIds:[]).filter(belongs);
+  return {version:1,firstChoiceId:firstId,reviewChoiceIds:review,origin:"legacy-quarantine"};
+}
+function migrateDay(dayData,isToday){
+  let quarantined=false;
   QUESTIONS.forEach((item,i)=>{
     const key=recordKey(item);
     const toId=v=>isChoiceId(v)?v:choiceId(item,v);
-    if(isChoiceIndex(state[i])&&!state[key])state[key]={version:item.version,firstChoiceId:choiceId(item,state[i]),reviewChoiceIds:[]};
-    if(isChoiceIndex(state[i]))delete state[i];
-    const old=state[item.id];
-    if(isPlainObject(old)&&old.version===item.version){
-      if(!state[key])state[key]={version:item.version,firstChoiceId:toId(old.firstChoiceId!==undefined?old.firstChoiceId:old.first),reviewChoiceIds:Array.isArray(old.reviewChoiceIds)?old.reviewChoiceIds.slice():[]};
-      delete state[item.id];
+    if(REWRITTEN_IDS.has(item.id)){
+      // 書き直した8問：旧形式（数値・旧キー・@v1）はすべて旧版として隔離し、v2へ混ぜない
+      const sources=[];
+      if(isChoiceIndex(dayData[i])){sources.push(legacyRecordOf(item,dayData[i]));delete dayData[i];quarantined=true;}
+      const plain=dayData[item.id];
+      let plainV2=null;
+      if(plain!==undefined){
+        if(isPlainObject(plain)&&plain.version===item.version)plainV2=plain;
+        else{const lg=legacyRecordOf(item,plain);if(lg)sources.push(lg);quarantined=true;}
+        delete dayData[item.id];
+      }
+      const v1=dayData[item.id+"@v1"];
+      if(v1!==undefined){const lg=legacyRecordOf(item,v1);if(lg){sources.unshift(lg);dayData[item.id+"@v1"]=lg;}}
+      const legacy=sources.find(Boolean)||null;
+      if(legacy&&!dayData[item.id+"@v1"])dayData[item.id+"@v1"]=legacy;
+      // v2候補（@v2 / 旧キーversion2）：旧版から誤移行した形と一致し、出所マーカーが無いものだけ隔離。
+      // 一致しない・追加の再学習がある・origin:"v2" のものは真のv2回答として保護する。
+      const candidates=[];
+      if(isPlainObject(dayData[key]))candidates.push([key,dayData[key]]);
+      if(plainV2)candidates.push([null,plainV2]);
+      for(const [candKey,cand] of candidates){
+        let firstId=null;
+        if(typeof cand.firstChoiceId==="string"&&cand.firstChoiceId.startsWith(item.id+"-"))firstId=cand.firstChoiceId;
+        else if(isChoiceIndex(cand.first))firstId=choiceId(item,cand.first);
+        if(!firstId)continue;
+        const review=Array.isArray(cand.reviewChoiceIds)?cand.reviewChoiceIds.filter(v=>typeof v==="string"&&v.startsWith(item.id+"-")):[];
+        const migratedReview=legacy?legacy.reviewChoiceIds.map(migrateChoiceIdV1):[];
+        const looksMisMigrated=!!legacy&&cand.origin!=="v2"&&
+          firstId===migrateChoiceIdV1(legacy.firstChoiceId)&&
+          review.every(v=>migratedReview.includes(v));
+        if(looksMisMigrated){
+          if(candKey)delete dayData[candKey];
+          quarantined=true;
+        }else if(!dayData[key]){
+          dayData[key]={version:item.version,firstChoiceId:firstId,reviewChoiceIds:review};
+          if(typeof cand.origin==="string")dayData[key].origin=cand.origin;
+        }
+      }
+      return;
     }
-    const rec=state[key];
+    if(!isToday&&dayData[key])return;
+    const oldV1=dayData[item.id+"@v1"];
+    if(isPlainObject(oldV1)&&oldV1.version===1&&!dayData[key]&&isChoiceId(oldV1.firstChoiceId))
+      dayData[key]={version:item.version,firstChoiceId:migrateChoiceIdV1(oldV1.firstChoiceId),reviewChoiceIds:(Array.isArray(oldV1.reviewChoiceIds)?oldV1.reviewChoiceIds:[]).filter(isChoiceId).map(migrateChoiceIdV1)};
+    if(isChoiceIndex(dayData[i])&&!dayData[key])dayData[key]={version:item.version,firstChoiceId:choiceId(item,dayData[i]),reviewChoiceIds:[]};
+    if(isChoiceIndex(dayData[i]))delete dayData[i];
+    if(isChoiceIndex(dayData[item.id])){
+      if(!dayData[key])dayData[key]={version:item.version,firstChoiceId:choiceId(item,dayData[item.id]),reviewChoiceIds:[]};
+      delete dayData[item.id];
+    }
+    const old=dayData[item.id];
+    if(isPlainObject(old)&&old.version===item.version){
+      if(!dayData[key])dayData[key]={version:item.version,firstChoiceId:toId(old.firstChoiceId!==undefined?old.firstChoiceId:old.first),reviewChoiceIds:Array.isArray(old.reviewChoiceIds)?old.reviewChoiceIds.slice():[]};
+      delete dayData[item.id];
+    }
+    const rec=dayData[key];
     if(isPlainObject(rec)&&rec.firstChoiceId===undefined&&isChoiceIndex(rec.first)){rec.firstChoiceId=choiceId(item,rec.first);delete rec.first;}
     if(isPlainObject(rec)&&!Array.isArray(rec.reviewChoiceIds))rec.reviewChoiceIds=[];
   });
+  return quarantined;
+}
+function migrateState(){
+  let quarantined=false;
+  for(const [day,dayData] of Object.entries(history)){
+    if(!isPlainObject(dayData))continue;
+    if(migrateDay(dayData,day===currentDay))quarantined=true;
+  }
+  if(quarantined){
+    try{const raw=localStorage.getItem(KEY);if(raw)backupRaw(".legacy-quarantine-backup",raw);}catch(e){}
+  }
+  state=ensureDay();
 }
 migrateState();
 // 本番版の追加状態（復習イベント・本気モード）。試作の回答履歴（KEY）はそのまま引き継ぐ。
@@ -187,7 +259,7 @@ function sanitizeProd(p){
     if(typeof s.startedAt==="string"&&!isNaN(Date.parse(s.startedAt))&&isPlainObject(s.answers)){
       const answers={};let answerInvalid=false;
       for(const [qid,v] of Object.entries(s.answers)){
-        if(!/^q\d+$/.test(qid)){invalid=true;continue;}
+        if(!/^q\d+$/.test(qid)||!QUESTIONS.some(q=>q.id===qid)){invalid=true;answerInvalid=true;continue;}
         if(isChoiceId(v)&&v.startsWith(qid+"-"))answers[qid]=v;
         else if(isChoiceIndex(v))answers[qid]=REWRITTEN_IDS.has(qid)?qid+"-"+"abcd"[v]:migrateChoiceIdV1(qid+"-"+"abcd"[v]);
         else{invalid=true;answerInvalid=true;}
@@ -206,7 +278,12 @@ function sanitizeProd(p){
             const lettersOk=isPlainObject(it)&&Array.isArray(it.choiceIds)&&it.choiceIds.length===4&&
               new Set(it.choiceIds.map(c=>typeof c==="string"?c.slice(-1):"")).size===4&&
               it.choiceIds.every(c=>isChoiceId(c)&&c.startsWith(it.id+"-"));
-            if(cur&&versionOk&&lettersOk&&it.choiceIds.includes(it.answerChoiceId)&&!seen.has(it.id)){
+            // 版ごとの正解・章と照合する（answerChoiceIdだけ書き換えた模試を採点しない）
+            const canon=cur?(it.version===1&&LEGACY_V1_5D[it.id]
+              ?{chapter:LEGACY_V1_5D[it.id].chapter,answerChoiceId:it.id+"-"+"abcd"[LEGACY_V1_5D[it.id].answer]}
+              :{chapter:cur.chapter,answerChoiceId:choiceId(cur,cur.answer)}):null;
+            const canonOk=!!canon&&it.chapter===canon.chapter&&it.answerChoiceId===canon.answerChoiceId;
+            if(cur&&versionOk&&lettersOk&&canonOk&&it.choiceIds.includes(it.answerChoiceId)&&!seen.has(it.id)){
               seen.add(it.id);
               items.push({id:it.id,version:it.version,chapter:typeof it.chapter==="string"?it.chapter:cur.chapter,choiceIds:it.choiceIds.slice(),answerChoiceId:it.answerChoiceId});
             }else itemsOk=false;
@@ -218,6 +295,9 @@ function sanitizeProd(p){
         }
         if(itemsOk&&!answerInvalid)serious.items=items;
         else{invalid=true;serious.held=true;serious.answers={};}
+      }else if(typeof s.attemptId==="string"||answerInvalid){
+        // attemptId付き（新形式）でitems欠落、または無効な回答キーは保留（旧形式の再生成で採点しない）
+        invalid=true;serious.held=true;serious.answers={};
       }
     }else invalid=true;
   }
@@ -245,29 +325,64 @@ function loadProd(){
 }
 let prod=loadProd();
 let lastSaveOk=true;
+let saveBlocked=false;
+let tabBlocked=false;
 function warn(msg){const w=document.getElementById("saveWarning");if(w){w.style.display=msg?"block":"none";w.textContent=msg||"";}}
 function storageWarnText(){return "⚠️ 保存済みの記録を読み取れませんでした。元の記録を守るため、保存を止めています（壊れた記録は退避済みです）。画面を閉じると、今回の回答が消える可能性があります。";}
 function save(){
-  if(loadFailed||prodLoadFailed){lastSaveOk=false;warn(storageWarnText());return false;}
+  if(tabBlocked){lastSaveOk=false;warn("⚠️ 別のタブで開かれているため、このタブでは保存を止めています。1つのタブだけで使ってください。");return false;}
+  if(loadFailed||prodLoadFailed){lastSaveOk=false;saveBlocked=true;warn(storageWarnText());return false;}
+  if(saveBlocked){lastSaveOk=false;warn("⚠️ 保存に失敗したため、最新状態を再読み込みするまで保存を止めています。");return false;}
   history[currentDay]=state;
   const histJson=JSON.stringify(history),prodJson=JSON.stringify(prod);
   let prevHist=null,prevProd=null;
   try{prevHist=localStorage.getItem(KEY);prevProd=localStorage.getItem(PROD_KEY);}catch(e){}
-  try{localStorage.setItem(KEY,histJson);localStorage.setItem(PROD_KEY,prodJson);lastSaveOk=true;warn("");return true;}
+  try{localStorage.setItem(KEY,histJson);localStorage.setItem(PROD_KEY,prodJson);lastSaveOk=true;saveBlocked=false;warn("");return true;}
   catch(e){
     try{if(prevHist===null)localStorage.removeItem(KEY);else localStorage.setItem(KEY,prevHist);}catch(e2){}
     try{if(prevProd===null)localStorage.removeItem(PROD_KEY);else localStorage.setItem(PROD_KEY,prevProd);}catch(e2){}
-    lastSaveOk=false;warn("⚠️ 回答を保存できませんでした。画面を閉じると、回答が消える可能性があります。端末の空き容量などを確認してください。");return false;}
+    lastSaveOk=false;saveBlocked=true;warn("⚠️ 回答を保存できませんでした。他のタブの最新状態を守るため、再読み込みするまで保存を止めています（保存できなかった回答は消える可能性があります）。端末の空き容量などを確認してください。");return false;}
 }
-function reloadFromStorage(){if(!lastSaveOk)return;history=loadHistory();state=ensureDay();migrateState();prod=loadProd();if(prod.commute&&prod.commute.date===currentDay)commuteIndex=prod.commute.index;}
-window.addEventListener("storage",e=>{if(e.key===KEY||e.key===PROD_KEY){reloadFromStorage();renderAll();}});
+function reloadFromStorage(){
+  // 保存失敗後でも必ず最新状態を読み直す（古いタブの上書きで他タブの回答を消さない）
+  history=loadHistory();state=ensureDay();migrateState();prod=loadProd();
+  if(loadFailed||prodLoadFailed){saveBlocked=true;lastSaveOk=false;warn(storageWarnText());return false;}
+  saveBlocked=false;lastSaveOk=true;warn("");
+  if(prod.commute&&prod.commute.date===currentDay)commuteIndex=prod.commute.index;
+  return true;
+}
+window.addEventListener("storage",e=>{if(e.key===KEY||e.key===PROD_KEY)withStorageLock(()=>{reloadFromStorage();renderAll();});});
 function checkDayRollover(){
   const t=todayKey();
   if(t!==currentDay){currentDay=t;reloadFromStorage();state=ensureDay();migrateState();commuteIndex=0;renderAll();}
 }
-document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkDayRollover();});
-window.addEventListener("focus",checkDayRollover);
-function withStorageLock(fn){if(navigator.locks&&navigator.locks.request)return navigator.locks.request(KEY,()=>fn());return fn();}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)withStorageLock(()=>checkDayRollover());});
+window.addEventListener("focus",()=>withStorageLock(()=>checkDayRollover()));
+let lockDepth=0;
+function withStorageLock(fn){
+  if(lockDepth>0)return fn();
+  const run=()=>{lockDepth++;try{return fn();}finally{lockDepth--;}};
+  if(navigator.locks&&navigator.locks.request)return navigator.locks.request(KEY,run);
+  return run();
+}
+// Web Locks非対応ブラウザでは単一タブを強制する（heartbeatが生きている間、他タブは保存不可）
+(function enforceSingleTab(){
+  if(navigator.locks&&navigator.locks.request)return;
+  const notice=document.getElementById("tabNotice");
+  if(notice)notice.textContent="※このブラウザでは複数タブの同時利用を防ぐ仕組みが使えないため、1つのタブだけで使ってください（別のタブが開いている間、このタブでは保存できません）。";
+  const HB=KEY+".tab-heartbeat",tabId="tab-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
+  const beat=()=>{
+    try{
+      const raw=localStorage.getItem(HB),now=Date.now();
+      let cur=null;try{cur=raw?JSON.parse(raw):null;}catch(e){}
+      if(cur&&cur.id!==tabId&&now-cur.at<5000){tabBlocked=true;return;}
+      tabBlocked=false;
+      localStorage.setItem(HB,JSON.stringify({id:tabId,at:now}));
+    }catch(e){}
+  };
+  beat();setInterval(beat,2000);
+  window.addEventListener("beforeunload",()=>{try{const cur=JSON.parse(localStorage.getItem(HB)||"null");if(cur&&cur.id===tabId)localStorage.removeItem(HB);}catch(e){}});
+})();
 
 // 復習キュー：誤答→翌日、正解が続くほど間隔を伸ばす（1日→3日→7日→完了）
 function reviewDueIds(){
@@ -352,7 +467,7 @@ function renderCommute(){
       checkDayRollover();reloadFromStorage();
       const key=recordKey(item),rec=state[key];
       if(!rec||!isChoiceId(rec.firstChoiceId)){
-        state[key]={version:item.version,firstChoiceId:choiceId(item,j),reviewChoiceIds:[]};
+        state[key]={version:item.version,firstChoiceId:choiceId(item,j),reviewChoiceIds:[],origin:"v2"};
         if(!prod.events.some(e=>e.id===item.id&&e.date===currentDay&&e.mode==="commute"))prod.events.push({id:item.id,version:item.version,date:currentDay,correct:j===item.answer,mode:"commute"});
       }else{
         if(!Array.isArray(rec.reviewChoiceIds))rec.reviewChoiceIds=[];
@@ -425,7 +540,7 @@ function renderSerious(){
     b.onclick=()=>withStorageLock(()=>{reloadFromStorage();startSerious();});
     body.appendChild(b);return;
   }
-  if(s&&!s.finished&&seriousExpired(s)){finishSerious(s.attemptId);return;}
+  if(s&&!s.finished&&seriousExpired(s)){withStorageLock(()=>finishSerious(s.attemptId));return;}
   if(!s||s.finished){
     if(s&&s.finished)body.appendChild(seriousResult(s));
     const b=document.createElement("button");b.textContent=s?"もう一度 本気モードを始める（90分・50問）":"本気モードを始める（90分・50問）";
@@ -536,7 +651,7 @@ mc.onclick=()=>{mc.classList.add("active");ms.classList.remove("active");
   document.getElementById("commuteView").style.display="block";document.getElementById("seriousView").style.display="none";};
 ms.onclick=()=>{ms.classList.add("active");mc.classList.remove("active");
   document.getElementById("commuteView").style.display="none";document.getElementById("seriousView").style.display="block";renderSerious();};
-renderAll();
+withStorageLock(()=>{reloadFromStorage();renderAll();});
 </script>
 </body>
 </html>
