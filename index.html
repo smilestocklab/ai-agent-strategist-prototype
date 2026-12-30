@@ -38,21 +38,21 @@ a{color:var(--accent2)} .done{color:var(--ok);font-weight:700}
   </div>
 
   <h1>AIエージェントストラテジスト 試験対策</h1>
-  <div class="small" id="welcome">今日もいこう。通勤45分＝復習10→新規/弱点15→ケース10→最新5＋余白5</div>
+  <div class="small" id="welcome">今日もいこう。通勤45分：復習10分→新規・弱点15分→ケース10分→最新5分→余白5分。疲れた日は3問で完了OK。</div>
 
   <div class="modes">
     <button id="modeCommute" class="active">🚃 通勤モード（45分）</button>
     <button id="modeSerious">🔥 本気モード</button>
   </div>
   <div id="seriousNote" class="card" style="display:none">
-    本気モードは次版で「90分・50問模試＋誤答分析」を実装予定。今日は通勤モード1日分が回る最小版だよ。モード切替は後退じゃないよ。
+    本気モード（90分・50問模試＋誤答分析）は次版で実装予定だよ。
   </div>
 
   <h2>今日の進捗 <span class="small" id="score"></span></h2>
   <div class="progress"><div id="bar"></div></div>
-  <div class="small" id="status">3問解けたら、今日は完了でOK。疲れた日はそれで十分。</div>
+  <div class="small" id="status">疲れた日は3問で完了OK。</div>
   <div class="small" id="saveWarning" role="alert" style="display:none;color:var(--ng);font-weight:700"></div>
-  <div class="small">※この試作は単一タブでの利用を前提にしています。複数タブで同時に回答すると、回答が上書きされる可能性があります。</div>
+  <div class="small">※1つのタブだけで使ってください。複数のタブで回答すると、上書きされる可能性があります。</div>
   <p><button id="reset">今日の回答をリセット</button></p>
 
   <div id="quiz"></div>
@@ -79,7 +79,7 @@ const QUESTIONS=[
  choices:["使うモデルの最新バージョン","任せるタスクの範囲と、人間が承認するポイント","プロンプトの文字数","導入後の広報文"],
  answer:1,conclusion:"任せる範囲と承認ポイントを先に決める。",
  reason:"自律的に動く分、どこまで任せ、どこで人間が止めるかが設計の核になる。",
- wrong:"モデル選定や文面はその後。範囲が曖昧だと暴走も手戻りも増える。"},
+ wrong:"モデル選定や文面は、任せる範囲を決めた後。範囲が曖昧だと、暴走や手戻りが増える。"},
 {id:"q2",version:1,section:"復習（10分）",chapter:"データ・ガバナンス",label:"自作",
  q:"顧客データをエージェントに扱わせる前に確認すべきことは？",
  choices:["データの利用目的・保管場所・アクセス権限","画面の色","回答の速さだけ","利用者のSNSアカウント"],
@@ -127,7 +127,7 @@ const QUESTIONS=[
  choices:["案内文のフォントを変える","返金など金銭に関わる判断は人間承認を必須にし、誤案内の記録を残す","エージェントを即全停止して二度と使わない","顧客に気づかれないよう履歴を消す"],
  answer:1,conclusion:"金銭判断は人間承認＋記録を残す。",
  reason:"影響の大きい判断ほど承認ゲートと監査記録が要る。",
- wrong:"履歴削除は論外。全停止は学びを捨てる選択で、まず統制を直す。"},
+ wrong:"履歴を消すと、原因の確認も説明もできない。全停止より先に、承認と記録の仕組みを直す。"},
 {id:"q10",version:1,section:"ケース（10分）",chapter:"ケース判断",label:"自作",
  q:"ケース：最新情報を毎日取り込む仕組みで、出典不明の記事が混ざった。どうする？",
  choices:["そのまま問題に反映する","出典・日付を確認できたものだけ採用し、不明なものは保留する","全部削除して収集をやめる","古い情報を優先する"],
@@ -256,7 +256,7 @@ function save(){
   if(loadFailed){
     lastSaveOk=false;
     const w=document.getElementById("saveWarning");
-    if(w){w.style.display="block";w.textContent="⚠️ 保存済みの回答を読み取れませんでした。既存の履歴を上書きしないため保存を止めています。この画面を閉じると今回の回答が消える可能性があります。";}
+    if(w){w.style.display="block";w.textContent="⚠️ 保存済みの回答を読み取れませんでした。元の記録を守るため、保存を止めています。画面を閉じると、今回の回答が消える可能性があります。";}
     return false;
   }
   history[currentDay]=state;
@@ -270,7 +270,7 @@ function save(){
     // 保存できていないのに「保存」と見せない（#122②）
     lastSaveOk=false;
     const w=document.getElementById("saveWarning");
-    if(w){w.style.display="block";w.textContent="⚠️ 回答を保存できませんでした。この画面を閉じると回答が消える可能性があります。空き容量などを確認してください。";}
+    if(w){w.style.display="block";w.textContent="⚠️ 回答を保存できませんでした。画面を閉じると、回答が消える可能性があります。端末の空き容量などを確認してください。";}
     return false;
   }
 }
@@ -340,7 +340,7 @@ function sectionIcon(s){return s.startsWith("復習")?"🔁":s.startsWith("新�
 function render(){
   if(loadFailed){
     const w=document.getElementById("saveWarning");
-    if(w){w.style.display="block";w.textContent="⚠️ 保存済みの回答を読み取れませんでした。既存の履歴を上書きしないため保存を止めています。この画面を閉じると今回の回答が消える可能性があります。";}
+    if(w){w.style.display="block";w.textContent="⚠️ 保存済みの回答を読み取れませんでした。元の記録を守るため、保存を止めています。画面を閉じると、今回の回答が消える可能性があります。";}
   }
   let answered=0,correct=0;
   const cards=quiz.querySelectorAll(".card");
@@ -365,10 +365,10 @@ function render(){
   // 最低達成（3問）と初回正答率を分けて表示する（#118④の一部）
   document.getElementById("score").textContent=answered?`${answered}/${QUESTIONS.length}問・初回正解${correct}問（初回正答率${Math.round(correct/answered*100)}%）`:`0/${QUESTIONS.length}問`;
   const st=document.getElementById("status");
-  if(answered>=3&&answered<QUESTIONS.length)st.innerHTML='<span class="done">今日の分は完了（最低達成3問クリア）。続きはいつでも。</span> 続けられそうならそのままどうぞ。';
-  else if(answered===QUESTIONS.length)st.innerHTML='<span class="done">今日の通勤分、完了！おつかれさま。</span> 誤答は数日後の復習キューへ回す設計（次版）。';
-  else st.textContent="3問解けたら、今日は完了でOK。疲れた日はそれで十分。";
-  if(answered>0)document.getElementById("welcome").textContent=lastSaveOk?"おかえり。続きから再開できるよ（回答はこの端末に保存）。":"おかえり。回答はまだ保存できていません（上の警告を見てね）。";
+  if(answered>=3&&answered<QUESTIONS.length)st.innerHTML='<span class="done">3問できたね。今日の分は完了！</span> 余裕があれば、このまま続けよう。';
+  else if(answered===QUESTIONS.length)st.innerHTML='<span class="done">今日の通勤分、全部完了！おつかれさま。</span>';
+  else st.textContent="疲れた日は3問で完了OK。";
+  if(answered>0)document.getElementById("welcome").textContent=lastSaveOk?"おかえり。前回の続きから始められるよ（回答はこの端末に保存）。":"おかえり。今は回答を保存できていないよ。上の警告を確認してね。";
 }
 document.getElementById("reset").onclick=()=>withStorageLock(()=>{checkDayRollover();reloadFromStorage();state={};save();render();});
 const mc=document.getElementById("modeCommute"),ms=document.getElementById("modeSerious");
