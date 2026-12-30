@@ -299,6 +299,8 @@ function sanitizeProd(p){
         // attemptId付き（新形式）でitems欠落、または無効な回答キーは保留（旧形式の再生成で採点しない）
         invalid=true;serious.held=true;serious.answers={};
       }
+      // 旧形式（attemptIdなし）にも固定IDを付与し、全操作で必ず照合する（別タブの新模試を誤って終了させない）
+      if(!serious.attemptId)serious.attemptId="legacy-"+s.startedAt;
     }else invalid=true;
   }
   let commute=null;
@@ -330,7 +332,7 @@ let tabBlocked=false;
 function warn(msg){const w=document.getElementById("saveWarning");if(w){w.style.display=msg?"block":"none";w.textContent=msg||"";}}
 function storageWarnText(){return "⚠️ 保存済みの記録を読み取れませんでした。元の記録を守るため、保存を止めています（壊れた記録は退避済みです）。画面を閉じると、今回の回答が消える可能性があります。";}
 function save(){
-  if(tabBlocked){lastSaveOk=false;warn("⚠️ 別のタブで開かれているため、このタブでは保存を止めています。1つのタブだけで使ってください。");return false;}
+  if(tabBlocked){lastSaveOk=false;warn("⚠️ このブラウザでは安全に保存できないため、保存を止めています（回答は画面を閉じると消えます）。");return false;}
   if(loadFailed||prodLoadFailed){lastSaveOk=false;saveBlocked=true;warn(storageWarnText());return false;}
   if(saveBlocked){lastSaveOk=false;warn("⚠️ 保存に失敗したため、最新状態を再読み込みするまで保存を止めています。");return false;}
   history[currentDay]=state;
@@ -365,25 +367,14 @@ function withStorageLock(fn){
   if(navigator.locks&&navigator.locks.request)return navigator.locks.request(KEY,run);
   return run();
 }
-// Web Locks非対応ブラウザでは単一タブを強制する（heartbeatが生きている間、他タブは保存不可）
+// Web Locks非対応ブラウザでは確実な排他ができないため、保存を止める（安全側）。
+// heartbeat方式は休止タブの復帰直後の書込みを防げず排他保証にならないため使わない。
 (function enforceSingleTab(){
   if(navigator.locks&&navigator.locks.request)return;
+  tabBlocked=true;
   const notice=document.getElementById("tabNotice");
-  if(notice)notice.textContent="※このブラウザでは複数タブの同時利用を防ぐ仕組みが使えないため、1つのタブだけで使ってください（別のタブが開いている間、このタブでは保存できません）。";
-  const HB=KEY+".tab-heartbeat",tabId="tab-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
-  const beat=()=>{
-    try{
-      const raw=localStorage.getItem(HB),now=Date.now();
-      let cur=null;try{cur=raw?JSON.parse(raw):null;}catch(e){}
-      if(cur&&cur.id!==tabId&&now-cur.at<5000){tabBlocked=true;return;}
-      tabBlocked=false;
-      localStorage.setItem(HB,JSON.stringify({id:tabId,at:now}));
-    }catch(e){}
-  };
-  beat();setInterval(beat,2000);
-  window.addEventListener("beforeunload",()=>{try{const cur=JSON.parse(localStorage.getItem(HB)||"null");if(cur&&cur.id===tabId)localStorage.removeItem(HB);}catch(e){}});
+  if(notice)notice.textContent="※このブラウザでは複数タブの同時利用を防ぐ仕組み（Web Locks）が使えないため、記録を守る目的で保存を止めています。回答はこの画面を閉じると消えます。対応ブラウザで開いてください。";
 })();
-
 // 復習キュー：誤答→翌日、正解が続くほど間隔を伸ばす（1日→3日→7日→完了）
 function reviewDueIds(){
   const byId={};
@@ -507,6 +498,7 @@ let seriousTimer=null;
 const SERIOUS_LIMIT_MS=90*60*1000;
 function seriousExpired(s){return !!s&&Date.now()-new Date(s.startedAt).getTime()>=SERIOUS_LIMIT_MS;}
 function ensureSeriousItems(s){
+  if(!s.attemptId)s.attemptId="legacy-"+s.startedAt;
   if(s.items&&s.items.length)return s.items;
   // 旧形式（itemsなし）の模試：旧来の順序・選択肢表示順をそのまま固定する
   s.items=seededShuffle(QUESTIONS,"serious-"+s.startedAt).map(item=>{
@@ -597,7 +589,7 @@ function finishSerious(expectedAttemptId){
   reloadFromStorage();
   const s=prod.serious;
   if(!s||s.finished||s.held){renderSerious();return;}
-  if(expectedAttemptId!==undefined&&s.attemptId!==expectedAttemptId){renderSerious();return;}
+  if(!expectedAttemptId||s.attemptId!==expectedAttemptId){renderSerious();return;}
   const items=ensureSeriousItems(s);
   s.finished=true;s.finishedAt=new Date().toISOString();
   const attemptId=s.attemptId||("legacy-"+s.startedAt);
