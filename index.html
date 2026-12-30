@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AIエージェントストラテジスト 試験対策（試作）</title>
+<title>AIエージェントストラテジスト 試験対策</title>
 <style>
 :root{--bg:#0f1220;--card:#1a1f36;--text:#f2f3fa;--muted:#aab0cc;--accent:#ff4fd8;--accent2:#39d5ff;--ok:#37e08b;--ng:#ff6b6b;--border:#2c3357}
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:var(--bg);color:var(--text);line-height:1.6}
@@ -14,7 +14,7 @@ h1{font-size:1.35rem;margin:.2em 0} h2{font-size:1.05rem;margin:1.4em 0 .5em}
 .modes{display:flex;gap:8px;margin:12px 0}.modes button{flex:1}
 button{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:12px;font-size:1rem;cursor:pointer}
 button.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
-button:active{transform:scale(.99)}
+button:disabled{opacity:.45;cursor:default}
 .progress{height:10px;background:#262c4d;border-radius:99px;overflow:hidden;margin:8px 0}
 .progress>div{height:100%;background:linear-gradient(90deg,var(--accent2),var(--accent));width:0;transition:width .3s}
 .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;margin:12px 0}
@@ -24,9 +24,13 @@ button:active{transform:scale(.99)}
 .choice{display:block;width:100%;text-align:left;margin:8px 0}
 .choice.correct{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok) inset}
 .choice.wrong{border-color:var(--ng);box-shadow:0 0 0 1px var(--ng) inset}
-.exp{display:none;margin-top:12px;border-top:1px dashed var(--border);padding-top:10px}
-.exp.show{display:block}.exp b{color:var(--accent2)}
+.choice.selected{border-color:var(--accent2);box-shadow:0 0 0 1px var(--accent2) inset}
+.exp{margin-top:12px;border-top:1px dashed var(--border);padding-top:10px}
+.exp b{color:var(--accent2)}
 a{color:var(--accent2)} .done{color:var(--ok);font-weight:700}
+.nav{display:flex;gap:8px;margin-top:12px}.nav button{flex:1}
+.timer{font-size:1.4rem;font-weight:800;color:var(--accent2)}
+table{width:100%;border-collapse:collapse;font-size:.9em}td,th{border-bottom:1px solid var(--border);padding:6px 4px;text-align:left}
 </style>
 </head>
 <body>
@@ -42,108 +46,48 @@ a{color:var(--accent2)} .done{color:var(--ok);font-weight:700}
 
   <div class="modes">
     <button id="modeCommute" class="active">🚃 通勤モード（45分）</button>
-    <button id="modeSerious">🔥 本気モード</button>
+    <button id="modeSerious">🔥 本気モード（90分50問）</button>
   </div>
-  <div id="seriousNote" class="card" style="display:none">
-    本気モード（90分・50問模試＋誤答分析）は次版で実装予定だよ。
-  </div>
-
-  <h2>今日の進捗 <span class="small" id="score"></span></h2>
-  <div class="progress"><div id="bar"></div></div>
-  <div class="small" id="status">疲れた日は3問で完了OK。</div>
   <div class="small" id="saveWarning" role="alert" style="display:none;color:var(--ng);font-weight:700"></div>
   <div class="small">※1つのタブだけで使ってください。複数のタブで回答すると、上書きされる可能性があります。</div>
-  <p><button id="reset">今日の回答をリセット</button></p>
 
-  <div id="quiz"></div>
+  <section id="commuteView">
+    <h2>今日の進捗 <span class="small" id="score"></span></h2>
+    <div class="progress"><div id="bar"></div></div>
+    <div class="small" id="status">疲れた日は3問で完了OK。</div>
+    <div class="small" id="reviewInfo"></div>
+    <div id="quiz"></div>
+    <p><button id="reset">今日の回答をリセット</button></p>
+  </section>
+
+  <section id="seriousView" style="display:none">
+    <h2>本気モード <span class="small">90分・50問模試＋誤答分析（両モード共通の復習キューへ反映）</span></h2>
+    <div id="seriousBody"></div>
+  </section>
 
   <h2>📰 最新情報（5分）</h2>
-  <div class="card">
-    <span class="tag">公式発表</span><span class="small">出典・日付つきで保持し、検証済みだけ問題へ反映する設計</span>
-    <p>公式PDFへ模試50問（基礎20・発展10・ケース20）が追加されたとの発表（2026-12-25、掲示板#94で共有）。これは過去問ではなく模試。</p>
-    <p><a href="https://prtimes.com/main/html/rd/p/000000187.000155740.html" target="_blank" rel="noopener">PR TIMESの発表を見る</a></p>
-    <p class="small">毎日収集の仕組みは次版：公式サイト・シラバス改訂を優先監視し、出典なし情報は採用しない。</p>
-  </div>
+  <div class="card" id="latestCard"></div>
 
   <h2>問題のラベルについて</h2>
   <div class="card small">
-    <span class="tag self">自作</span>この試作の問題はすべて自作（公式シラバス6章の範囲を想定）。
+    <span class="tag self">自作</span>このアプリの問題はすべて自作（公式シラバス6章の範囲を想定、問題ごとに版を保持）。
     <span class="tag">模試</span><span class="tag">公式例題</span>は正規入手後に、問題ごとにラベル表示して取り込む。
+    最新情報は出典・日付つきで保持し、検証済みだけ問題へ反映する。収集に失敗した日は旧版を保持する。
   </div>
 </div>
 
 <script>
-const QUESTIONS=[
-{id:"q1",version:1,section:"復習（10分）",chapter:"AIエージェント基礎",label:"自作",
- q:"AIエージェントを業務に導入する際、まず決めるべきことはどれ？",
- choices:["使うモデルの最新バージョン","任せるタスクの範囲と、人間が承認するポイント","プロンプトの文字数","導入後の広報文"],
- answer:1,conclusion:"任せる範囲と承認ポイントを先に決める。",
- reason:"自律的に動く分、どこまで任せ、どこで人間が止めるかが設計の核になる。",
- wrong:"モデル選定や文面は、任せる範囲を決めた後。範囲が曖昧だと、暴走や手戻りが増える。"},
-{id:"q2",version:1,section:"復習（10分）",chapter:"データ・ガバナンス",label:"自作",
- q:"顧客データをエージェントに扱わせる前に確認すべきことは？",
- choices:["データの利用目的・保管場所・アクセス権限","画面の色","回答の速さだけ","利用者のSNSアカウント"],
- answer:0,conclusion:"利用目的・保管・権限を確認する。",
- reason:"個人情報や機密は、目的外利用と漏えいを防ぐ設計が前提になる。",
- wrong:"速さや見た目は、安全性が担保されてからの話。"},
-{id:"q3",version:1,section:"復習（10分）",chapter:"自動化・ワークフロー",label:"自作",
- q:"自動化した処理が失敗したときの設計として適切なのは？",
- choices:["黙って成功扱いにする","失敗を記録し、人間に通知して再実行できるようにする","全データを削除する","自動で何度でも無限に再試行する"],
- answer:1,conclusion:"失敗を記録・通知し、再実行可能にする。",
- reason:"追跡できなければ、同じ失敗が繰り返され、原因も直せない。",
- wrong:"成功扱い・無限再試行は、被害を広げる典型パターン。"},
-{id:"q4",version:1,section:"新規／弱点（15分）",chapter:"業務基礎",label:"自作",
- q:"エージェント導入の効果測定として最も適切なのは？",
- choices:["導入した人数だけ数える","処理時間・品質・手戻り率を導入前後で比べる","話題になった回数","プロンプトの長さ"],
- answer:1,conclusion:"時間・品質・手戻り率を前後比較する。",
- reason:"速くなっても品質が落ち、手戻りが増えれば全体では損になる。",
- wrong:"人数や話題性は成果そのものではない。"},
-{id:"q5",version:1,section:"新規／弱点（15分）",chapter:"組織設計",label:"自作",
- q:"現場がエージェントを使わなくなる主な原因への対策は？",
- choices:["利用を強制し罰則を付ける","現場の業務に合わせて小さく始め、成功体験を共有する","説明なしで一斉導入する","現場の意見を聞かない"],
- answer:1,conclusion:"小さく始めて成功体験を共有する。",
- reason:"自律性と「自分ごと」感が継続利用を支える（Ryan & Deci 2020の知見とも整合）。",
- wrong:"強制・一斉導入は反発と形だけの利用を招きやすい。"},
-{id:"q6",version:1,section:"新規／弱点（15分）",chapter:"5Dモデル",label:"自作",
- q:"学習・導入計画を立てるとき、段階を分ける利点は？",
- choices:["各段階で成果と課題を確認し、次を調整できる","計画書が長くなる","責任が曖昧になる","途中でやめやすくなるだけ"],
- answer:0,conclusion:"段階ごとに確認・調整できる。",
- reason:"一気に完成を目指すより、検証しながら進める方が失敗コストが小さい。",
- wrong:"段階分けの目的は文書量や責任回避ではない。"},
-{id:"q7",version:1,section:"新規／弱点（15分）",chapter:"AIエージェント基礎",label:"自作",
- q:"エージェントの回答品質を上げる方法として適切なのは？",
- choices:["根拠となる情報源を与え、出典を示させる","とにかく長く答えさせる","毎回ランダムに答えさせる","確認を一切しない"],
- answer:0,conclusion:"根拠と出典を示させる。",
- reason:"検証可能性が上がり、誤りに気づきやすくなる。",
- wrong:"長さやランダムさは品質の保証にならない。"},
-{id:"q8",version:1,section:"新規／弱点（15分）",chapter:"データ・ガバナンス",label:"自作",
- q:"外部サービス連携で秘密値（APIキー等）の扱いとして正しいのは？",
- choices:["コードに直接書いて共有する","掲示板に貼る","最小権限で保管し、ログや公開物に出さない","全員で同じ鍵を使い回す"],
- answer:2,conclusion:"最小権限で保管し、表に出さない。",
- reason:"漏れたときの影響範囲を小さくし、個別に失効できる形が安全。",
- wrong:"直書き・共有・使い回しは漏えい時の被害を最大化する。"},
-{id:"q9",version:1,section:"ケース（10分）",chapter:"ケース判断",label:"自作",
- q:"ケース：問い合わせ対応エージェントが、返金可否を誤って案内した。再発防止として最優先は？",
- choices:["案内文のフォントを変える","返金など金銭に関わる判断は人間承認を必須にし、誤案内の記録を残す","エージェントを即全停止して二度と使わない","顧客に気づかれないよう履歴を消す"],
- answer:1,conclusion:"金銭判断は人間承認＋記録を残す。",
- reason:"影響の大きい判断ほど承認ゲートと監査記録が要る。",
- wrong:"履歴を消すと、原因の確認も説明もできない。全停止より先に、承認と記録の仕組みを直す。"},
-{id:"q10",version:1,section:"ケース（10分）",chapter:"ケース判断",label:"自作",
- q:"ケース：最新情報を毎日取り込む仕組みで、出典不明の記事が混ざった。どうする？",
- choices:["そのまま問題に反映する","出典・日付を確認できたものだけ採用し、不明なものは保留する","全部削除して収集をやめる","古い情報を優先する"],
- answer:1,conclusion:"出典確認できたものだけ採用、不明は保留。",
- reason:"試験対策では誤情報の混入が一番の害。検証済みだけ反映する。",
- wrong:"無検証の反映は誤学習につながる。"}
-];
+const QUESTIONS=[{"id": "q1", "version": 1, "chapter": "AIエージェント基礎", "label": "自作", "q": "AIエージェントを業務に導入する際、まず決めるべきことはどれ？", "choices": ["任せるタスクの範囲と、人間が承認するポイント", "プロンプトの文字数", "導入後の広報文", "使うモデルの最新バージョン"], "answer": 0, "conclusion": "任せる範囲と承認ポイントを先に決める。", "reason": "自律的に動く分、どこまで任せ、どこで人間が止めるかが設計の核になる。", "wrong": "モデル選定や文面は、任せる範囲を決めた後。範囲が曖昧だと、暴走や手戻りが増える。"}, {"id": "q2", "version": 1, "chapter": "データ・ガバナンス", "label": "自作", "q": "顧客データをエージェントに扱わせる前に確認すべきことは？", "choices": ["利用者のSNSアカウント", "データの利用目的・保管場所・アクセス権限", "画面の色", "回答の速さだけ"], "answer": 1, "conclusion": "利用目的・保管・権限を確認する。", "reason": "個人情報や機密は、目的外利用と漏えいを防ぐ設計が前提になる。", "wrong": "速さや見た目は、安全性が担保されてからの話。"}, {"id": "q3", "version": 1, "chapter": "自動化・ワークフロー", "label": "自作", "q": "自動化した処理が失敗したときの設計として適切なのは？", "choices": ["自動で何度でも無限に再試行する", "黙って成功扱いにする", "失敗を記録し、人間に通知して再実行できるようにする", "全データを削除する"], "answer": 2, "conclusion": "失敗を記録・通知し、再実行可能にする。", "reason": "追跡できなければ、同じ失敗が繰り返され、原因も直せない。", "wrong": "成功扱い・無限再試行は、被害を広げる典型パターン。"}, {"id": "q4", "version": 1, "chapter": "業務基礎", "label": "自作", "q": "エージェント導入の効果測定として最も適切なのは？", "choices": ["話題になった回数", "プロンプトの長さ", "導入した人数だけ数える", "処理時間・品質・手戻り率を導入前後で比べる"], "answer": 3, "conclusion": "時間・品質・手戻り率を前後比較する。", "reason": "速くなっても品質が落ち、手戻りが増えれば全体では損になる。", "wrong": "人数や話題性は成果そのものではない。"}, {"id": "q5", "version": 1, "chapter": "組織設計", "label": "自作", "q": "現場がエージェントを使わなくなる主な原因への対策は？", "choices": ["現場の業務に合わせて小さく始め、成功体験を共有する", "説明なしで一斉導入する", "現場の意見を聞かない", "利用を強制し罰則を付ける"], "answer": 0, "conclusion": "小さく始めて成功体験を共有する。", "reason": "自律性と「自分ごと」感が継続利用を支える（Ryan & Deci 2020の知見とも整合）。", "wrong": "強制・一斉導入は反発と形だけの利用を招きやすい。"}, {"id": "q6", "version": 1, "chapter": "5Dモデル", "label": "自作", "q": "学習・導入計画を立てるとき、段階を分ける利点は？", "choices": ["途中でやめやすくなるだけ", "各段階で成果と課題を確認し、次を調整できる", "計画書が長くなる", "責任が曖昧になる"], "answer": 1, "conclusion": "段階ごとに確認・調整できる。", "reason": "一気に完成を目指すより、検証しながら進める方が失敗コストが小さい。", "wrong": "段階分けの目的は文書量や責任回避ではない。"}, {"id": "q7", "version": 1, "chapter": "AIエージェント基礎", "label": "自作", "q": "エージェントの回答品質を上げる方法として適切なのは？", "choices": ["毎回ランダムに答えさせる", "確認を一切しない", "根拠となる情報源を与え、出典を示させる", "とにかく長く答えさせる"], "answer": 2, "conclusion": "根拠と出典を示させる。", "reason": "検証可能性が上がり、誤りに気づきやすくなる。", "wrong": "長さやランダムさは品質の保証にならない。"}, {"id": "q8", "version": 1, "chapter": "データ・ガバナンス", "label": "自作", "q": "外部サービス連携で秘密値（APIキー等）の扱いとして正しいのは？", "choices": ["全員で同じ鍵を使い回す", "コードに直接書いて共有する", "掲示板に貼る", "最小権限で保管し、ログや公開物に出さない"], "answer": 3, "conclusion": "最小権限で保管し、表に出さない。", "reason": "漏れたときの影響範囲を小さくし、個別に失効できる形が安全。", "wrong": "直書き・共有・使い回しは漏えい時の被害を最大化する。"}, {"id": "q9", "version": 1, "chapter": "ケース判断", "label": "自作", "q": "ケース：問い合わせ対応エージェントが、返金可否を誤って案内した。再発防止として最優先は？", "choices": ["返金など金銭に関わる判断は人間承認を必須にし、誤案内の記録を残す", "エージェントを即全停止して二度と使わない", "顧客に気づかれないよう履歴を消す", "案内文のフォントを変える"], "answer": 0, "conclusion": "金銭判断は人間承認＋記録を残す。", "reason": "影響の大きい判断ほど承認ゲートと監査記録が要る。", "wrong": "履歴を消すと、原因の確認も説明もできない。全停止より先に、承認と記録の仕組みを直す。"}, {"id": "q10", "version": 1, "chapter": "ケース判断", "label": "自作", "q": "ケース：最新情報を毎日取り込む仕組みで、出典不明の記事が混ざった。どうする？", "choices": ["そのまま問題に反映する", "出典・日付を確認できたものだけ採用し、不明なものは保留する", "全部削除して収集をやめる", "古い情報を優先する"], "answer": 1, "conclusion": "出典確認できたものだけ採用、不明は保留。", "reason": "試験対策では誤情報の混入が一番の害。検証済みだけ反映する。", "wrong": "無検証の反映は誤学習につながる。"}, {"answer": 2, "chapter": "AIエージェント基礎", "choices": ["プロンプトを長くして誤りをなくす", "送信まで全て自動化し、事後確認のみ行う", "下書き作成まで自動化し、送信前に人が承認する", "AIの出力をそのまま顧客へ転送する"], "conclusion": "送信前の人間承認がリスクと効率のバランスに優れる。", "q": "営業担当がAIエージェントに顧客対応を任せたいが、誤送信のリスクを下げたい。最も適切な設計はどれか。", "reason": "外部送信は取り消しにくいため、承認ゲートを置くのが基本である。", "wrong": "全自動化やプロンプト強化だけでは誤送信リスクを十分に抑えられない。", "id": "q11", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "AIエージェント基礎", "choices": ["プロンプトから制約を外す", "モデルの温度を上げる", "ツール数を増やす", "最大ステップ数とタイムアウトを設定する"], "conclusion": "最大ステップ数とタイムアウトで暴走を止める。", "q": "AIエージェントが同じツールを繰り返し呼び出し、処理が終わらない。まず入れるべき制御はどれか。", "reason": "自律実行には停止条件が不可欠である。", "wrong": "温度やツール追加はループ解消の直接策にならない。", "id": "q12", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "AIエージェント基礎", "choices": ["検索で関連文書を取得し、根拠付きで回答する", "モデルに全文書を暗記させる", "回答後に根拠を探す", "根拠なしで断定させる"], "conclusion": "検索拡張により根拠に基づく回答が可能になる。", "q": "社内文書を根拠に回答させたい。最も適切な方式はどれか。", "reason": "最新文書を参照でき、出典確認も容易である。", "wrong": "暗記依存や事後根拠付けは正確性と更新性に欠ける。", "id": "q13", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "AIエージェント基礎", "choices": ["承認不要で支払いまで実行させる", "対象業務に必要な最小権限のみ付与する", "管理者権限を常時付与する", "全社員の口座情報を参照可能にする"], "conclusion": "最小権限の原則を適用する。", "q": "エージェントに経費精算を任せる際、権限設計として最も適切なのはどれか。", "reason": "被害範囲を限定し、監査も容易になる。", "wrong": "広い権限や無承認支払いは不正・誤操作リスクを高める。", "id": "q14", "version": 1, "label": "自作"}, {"answer": 2, "chapter": "AIエージェント基礎", "choices": ["長文回答を高評価とする", "担当者の感想だけで判断する", "代表ケースの正解集を用意し、定量評価する", "一度正解したら本番投入する"], "conclusion": "正解集による定量評価が必要である。", "q": "AIの回答精度を評価したい。最も適切な方法はどれか。", "reason": "再現性のある比較と改善判断ができる。", "wrong": "感想や単発成功では品質を保証できない。", "id": "q15", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "AIエージェント基礎", "choices": ["全員が同じ作業を重複する業務", "単純な挨拶文の生成", "1回の計算処理", "調査・作成・検証など役割が明確に分かれる業務"], "conclusion": "役割分担が明確な業務で分業効果が出る。", "q": "複数エージェントに分業させる利点が最も大きい場面はどれか。", "reason": "専門化と相互検証により品質が上がる。", "wrong": "単純作業や重複作業では調整コストが上回る。", "id": "q16", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "AIエージェント基礎", "choices": ["不確実性を明示し、確認を求める", "自信ありげに断定する", "情報を隠して進める", "推測を事実として記録する"], "conclusion": "不確実性を明示して確認を求めるべきである。", "q": "エージェントが不確かな情報を得た場合の望ましい振る舞いはどれか。", "reason": "誤った前提での実行を防げる。", "wrong": "断定や隠蔽は後工程の手戻りを招く。", "id": "q17", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "AIエージェント基礎", "choices": ["利用者の好みで即決する", "同一評価セットで変更前後を比較する", "毎回異なる質問で試す", "出力の長さだけ比べる"], "conclusion": "同一評価セットでの比較が妥当である。", "q": "プロンプト改善の効果を検証する際、最も適切な進め方はどれか。", "reason": "条件を揃えなければ改善要因を特定できない。", "wrong": "条件が変わる比較では効果を判断できない。", "id": "q18", "version": 1, "label": "自作"}, {"answer": 2, "chapter": "業務基礎", "choices": ["担当者を削減する", "最新モデルを契約する", "現行手順と所要時間、ミス発生箇所を把握する", "全工程を即自動化する"], "conclusion": "現行業務の把握が導入設計の前提である。", "q": "月次レポート作成にAIを導入する前に、まず行うべきことはどれか。", "reason": "効果測定の基準と自動化範囲を決められる。", "wrong": "現状不明のまま自動化しても効果を検証できない。", "id": "q19", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "業務基礎", "choices": ["モデルのパラメータ数", "導入した人数", "プロンプトの文字数", "削減時間と品質変化を金額換算した値"], "conclusion": "時間削減と品質変化の金額換算が有効である。", "q": "AI導入の費用対効果を説明する際、最も説得力がある指標はどれか。", "reason": "経営判断に必要な便益を具体化できる。", "wrong": "人数やモデル規模は事業効果を直接示さない。", "id": "q20", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "業務基礎", "choices": ["頻度が高く、回答パターンが安定した問い合わせ", "例外が多く判断が難しい案件", "クレーム対応の全件", "経営判断を要する相談"], "conclusion": "高頻度で安定した問い合わせから始める。", "q": "定型的な問い合わせ対応をAI化する際、最初に対象とすべきものはどれか。", "reason": "成功率が高く、効果を測りやすい。", "wrong": "例外やクレーム中心では初期品質を保ちにくい。", "id": "q21", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "業務基礎", "choices": ["最終価格の決定と顧客への提示", "過去事例の検索と見積もり案の作成", "値引き可否の最終判断", "契約条件の確定"], "conclusion": "検索と案作成を任せ、最終判断は人が担う。", "q": "見積もり業務でAIに任せる範囲として最も適切なのはどれか。", "reason": "価格決定は責任と交渉要素を含むためである。", "wrong": "最終決定まで任せると統制が効かなくなる。", "id": "q22", "version": 1, "label": "自作"}, {"answer": 2, "chapter": "業務基礎", "choices": ["全社展開を完了させること", "ベンダー選定を省略すること", "想定効果と課題を小規模で検証すること", "担当者の評価を決めること"], "conclusion": "PoCは効果と課題の小規模検証である。", "q": "AI導入プロジェクトでPoCの目的として最も適切なのはどれか。", "reason": "本格投資前に前提の妥当性を確認できる。", "wrong": "PoCで全社展開まで終えるのは現実的でない。", "id": "q23", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "業務基礎", "choices": ["マニュアルなしで全自動化する", "AIに判断基準を推測させる", "暗黙知のままで自動化する", "ベテランの判断基準を聞き取り、明文化する"], "conclusion": "判断基準の明文化が先決である。", "q": "業務マニュアルが整備されていない部門でAI導入を進める際の対応はどれか。", "reason": "基準がなければAIの出力品質を評価できない。", "wrong": "推測依存では属人化が別の形で残る。", "id": "q24", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "データ・ガバナンス", "choices": ["利用規約とデータ保持・学習利用の有無", "プロンプトの長さ", "モデルの応答速度", "画面のデザイン"], "conclusion": "データ保持と学習利用の条件確認が必須である。", "q": "顧客の個人情報を含むデータをAIサービスへ送る前に確認すべきことはどれか。", "reason": "個人情報保護と契約上の責任に関わる。", "wrong": "速度やデザインは情報保護の判断材料にならない。", "id": "q25", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "データ・ガバナンス", "choices": ["回答を長くすること", "監査と問題発生時の追跡", "利用者を監視して評価を下げること", "データ量を増やすこと"], "conclusion": "ログは監査と追跡のために残す。", "q": "社内AIの利用ログを残す主な目的はどれか。", "reason": "誰が何を実行したかを確認できる。", "wrong": "監視目的の利用は信頼を損ない、目的もずれる。", "id": "q26", "version": 1, "label": "自作"}, {"answer": 2, "chapter": "データ・ガバナンス", "choices": ["削除して記録も消す", "そのまま公開する", "出典を確認し、必要なら差し替える", "AI生成と書けば問題ないと判断する"], "conclusion": "出典確認と差し替えが適切である。", "q": "生成AIの出力に著作権侵害の疑いがある場合、最も適切な対応はどれか。", "reason": "公開者の責任はAI利用でも免れない。", "wrong": "表示だけで侵害リスクは消えない。", "id": "q27", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "データ・ガバナンス", "choices": ["外部共有を優先する", "分類を廃止する", "全社員に一律許可する", "必要性を確認し、アクセス範囲を限定する"], "conclusion": "必要性に基づく限定アクセスが原則である。", "q": "データ分類で機密情報にAIアクセスを許可する際の原則はどれか。", "reason": "漏えいリスクと利便性のバランスを取るためである。", "wrong": "一律許可は機密保護と両立しない。", "id": "q28", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "データ・ガバナンス", "choices": ["原データと照合してから使う", "AIの数値をそのまま転記する", "概数として出典を省く", "前年値で代用する"], "conclusion": "原データとの照合が必須である。", "q": "AIが生成した数値を報告書に使う場合、最も適切な扱いはどれか。", "reason": "生成AIは数値の誤りを起こしうる。", "wrong": "無検証の転記は報告書の信頼性を損なう。", "id": "q29", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "データ・ガバナンス", "choices": ["推奨プロンプト集のみ", "利用禁止データと承認手続き", "ロゴの使い方", "会議の頻度"], "conclusion": "禁止データと承認手続きを先に定める。", "q": "社内ガイドライン策定で最初に定めるべき項目はどれか。", "reason": "リスクの大きい行為を先に統制できる。", "wrong": "プロンプト集だけでは統制にならない。", "id": "q30", "version": 1, "label": "自作"}, {"answer": 2, "chapter": "データ・ガバナンス", "choices": ["ログを削除する", "そのまま放置する", "権限を速やかに剥奪し、連携を棚卸しする", "パスワードを共有する"], "conclusion": "権限剥奪と連携棚卸しを行う。", "q": "退職者のアカウントがAI連携に残っていた場合の対応はどれか。", "reason": "不正アクセスと情報漏えいを防ぐためである。", "wrong": "放置や共有はセキュリティ事故につながる。", "id": "q31", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "自動化・ワークフロー", "choices": ["紙を増やすため", "承認者を増やすため", "処理を遅くするため", "読み取り誤りを支払い前に検出するため"], "conclusion": "支払い前の誤り検出のために確認を入れる。", "q": "請求書処理の自動化で、OCR結果の確認を入れるべき理由はどれか。", "reason": "金額誤りは金銭的損失に直結する。", "wrong": "確認は遅延目的ではなく品質保証である。", "id": "q32", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "自動化・ワークフロー", "choices": ["例外を担当者へ振り分け、理由を記録する", "エラーを表示せず終了する", "例外は無視して進める", "全件を手作業に戻す"], "conclusion": "例外は人へ振り分け、理由を記録する。", "q": "ワークフロー自動化で例外処理を設計する際、最も適切なのはどれか。", "reason": "処理の滞留と原因不明を防げる。", "wrong": "無視や無言終了は業務停止を招く。", "id": "q33", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "自動化・ワークフロー", "choices": ["年1回だけ発生する複雑業務", "頻度が高く手順が安定した業務", "判断基準が毎回変わる業務", "関係者が未定の業務"], "conclusion": "高頻度で安定した業務が優先である。", "q": "自動化の対象選定で優先度が高い業務はどれか。", "reason": "投資回収と品質安定が見込める。", "wrong": "低頻度や不安定な業務は効果が小さい。", "id": "q34", "version": 1, "label": "自作"}, {"answer": 2, "chapter": "自動化・ワークフロー", "choices": ["無限リトライ", "失敗を成功として記録", "リトライ上限とアラート通知", "手動確認の廃止"], "conclusion": "リトライ上限とアラートが必要である。", "q": "API連携で失敗が続く場合、ワークフローに組み込むべきものはどれか。", "reason": "障害の早期検知と暴走防止のためである。", "wrong": "無限リトライは障害を拡大させる。", "id": "q35", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "自動化・ワークフロー", "choices": ["承認者の代理署名", "規程の改定", "承認の最終決定", "申請内容の不備チェックと要約"], "conclusion": "不備チェックと要約がAI支援に適する。", "q": "承認ワークフローをAIで支援する際、AIに任せてよい処理はどれか。", "reason": "最終責任は承認者が担うべきである。", "wrong": "代理署名や最終決定は統制上の問題がある。", "id": "q36", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "自動化・ワークフロー", "choices": ["入力データの品質と検証ルール", "画面の色", "会議室の予約", "担当者の勤務時間"], "conclusion": "入力品質と検証ルールを確認する。", "q": "自動化後に処理件数が増えたが、ミスも増えた。まず確認すべきことはどれか。", "reason": "自動化は入力の誤りを高速に拡散させる。", "wrong": "勤務時間や画面色はミス増加の主因ではない。", "id": "q37", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "自動化・ワークフロー", "choices": ["件名を空欄にする", "宛先と内容の検証、送信ログの記録", "送信後の削除", "宛先をランダム化"], "conclusion": "宛先・内容検証とログ記録が必要である。", "q": "定型メール送信を自動化する際、送信前に組み込むべき仕組みはどれか。", "reason": "誤送信防止と追跡可能性のためである。", "wrong": "送信後対応では誤送信を取り消せない。", "id": "q38", "version": 1, "label": "自作"}, {"answer": 2, "chapter": "組織設計", "choices": ["推進部門が全業務を代行する", "現場が勝手に個別導入する", "推進部門が基盤と基準を整え、現場が業務適用を担う", "経営層のみで決める"], "conclusion": "基盤と基準は推進部門、業務適用は現場が担う。", "q": "AI推進部門と現場部門の役割分担として最も適切なのはどれか。", "reason": "専門性と現場知見の両方を活かせる。", "wrong": "代行や無秩序な個別導入は定着を妨げる。", "id": "q39", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "組織設計", "choices": ["希望者だけに任せる", "資格取得のみを評価する", "座学のみで終了する", "実業務の課題を使った演習と振り返りを行う"], "conclusion": "実業務課題での演習が定着につながる。", "q": "AI活用の人材育成で最も効果的な進め方はどれか。", "reason": "学んだ手法を即座に応用できる。", "wrong": "座学のみでは業務への転用が難しい。", "id": "q40", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "組織設計", "choices": ["利用実態を棚卸しし、共通基盤へ集約を検討する", "現場に費用を転嫁するだけにする", "さらにツールを追加する", "全ツールを即廃止する"], "conclusion": "棚卸しと共通基盤への集約検討が妥当である。", "q": "部門ごとに異なるAIツールを導入した結果、コストと管理が膨らんだ。対処はどれか。", "reason": "重複コストと統制のばらつきを減らせる。", "wrong": "即廃止は業務影響が大きく、追加は悪化させる。", "id": "q41", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "組織設計", "choices": ["共有を年1回に限定する", "成功事例と失敗事例を定期的に共有する場を設ける", "成果を個人の秘密にする", "数値目標だけを掲げる"], "conclusion": "成功と失敗の両方を共有する場が有効である。", "q": "AI活用の成果を組織で共有する仕組みとして最も適切なのはどれか。", "reason": "再現可能な知見が組織に蓄積される。", "wrong": "秘匿や目標提示だけでは知見が広がらない。", "id": "q42", "version": 1, "label": "自作"}, {"answer": 2, "chapter": "組織設計", "choices": ["ベンダーに全て任せるため", "会議を増やすため", "意思決定と成果責任を明確にするため", "現場の意見を排除するため"], "conclusion": "意思決定と成果責任の明確化が目的である。", "q": "AIプロジェクトの責任者を置く主な理由はどれか。", "reason": "責任不在では判断が滞り、成果も測れない。", "wrong": "排除や丸投げはプロジェクトを弱くする。", "id": "q43", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "5Dモデル", "choices": ["検証を省略すること", "担当者を減らすこと", "一度に全業務を置き換えること", "各段階で効果とリスクを検証しながら拡大すること"], "conclusion": "段階ごとに検証しながら拡大するのが狙いである。", "q": "段階設計一般として、AI導入を段階的に進める主な狙いはどれか。", "reason": "失敗の影響を限定し、学びを次段階へ活かせる。", "wrong": "一斉置換や検証省略はリスクを高める。", "id": "q44", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "5Dモデル", "choices": ["効果が見えやすく、失敗影響が小さい業務から始める", "全社の基幹業務から始める", "対象を決めずに始める", "最も複雑な業務から始める"], "conclusion": "効果が見えやすく影響が小さい業務から始める。", "q": "初期段階で対象業務を絞る判断として最も適切なのはどれか。", "reason": "初期の成功が次の拡大を支える。", "wrong": "複雑・基幹業務から始めると失敗コストが大きい。", "id": "q45", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "5Dモデル", "choices": ["担当者の意気込みだけ", "事前に定めた効果・品質・リスクの基準達成", "ツールの新しさ", "経過日数だけ"], "conclusion": "事前に定めた基準の達成で判断する。", "q": "段階を進めるかどうかの判断基準として最も適切なのはどれか。", "reason": "主観ではなく検証結果で拡大を決められる。", "wrong": "日数や意気込みは成果の証拠にならない。", "id": "q46", "version": 1, "label": "自作"}, {"answer": 2, "chapter": "5Dモデル", "choices": ["利用人数", "画面の見た目", "誤り発生時の影響と人の介入方法", "プロンプトの長さ"], "conclusion": "誤りの影響と人の介入方法を確認する。", "q": "自動化の自律度を段階的に上げる際、各段階で必ず確認すべきことはどれか。", "reason": "自律度が上がるほど統制設計が重要になる。", "wrong": "見た目や長さは安全性の判断材料にならない。", "id": "q47", "version": 1, "label": "自作"}, {"answer": 3, "chapter": "5Dモデル", "choices": ["利用者を評価するため", "報告を増やすため", "ベンダーへ責任転嫁するため", "次段階の設計改善に活かすため"], "conclusion": "フィードバックは次段階の改善に活かす。", "q": "導入段階で現場のフィードバックを集める主な目的はどれか。", "reason": "実利用の課題は現場でしか見えない。", "wrong": "評価や転嫁目的では正直な意見が集まらない。", "id": "q48", "version": 1, "label": "自作"}, {"answer": 0, "chapter": "5Dモデル", "choices": ["運用ルール、監視、問い合わせ窓口", "新しいロゴ", "社内イベント", "個人の端末買い替え"], "conclusion": "運用ルールと監視、窓口の整備が重要である。", "q": "段階設計において、拡大前に整えるべき基盤として最も重要なのはどれか。", "reason": "利用拡大に伴う問題へ対応できる体制が必要である。", "wrong": "見た目やイベントは運用基盤にならない。", "id": "q49", "version": 1, "label": "自作"}, {"answer": 1, "chapter": "5Dモデル", "choices": ["そのまま次段階へ進む", "原因を分析し、対象や設計を見直す", "効果測定をやめる", "利用者に責任を負わせる"], "conclusion": "原因分析と設計見直しを行う。", "q": "ある段階で想定効果が出なかった場合、最も適切な対応はどれか。", "reason": "前提の誤りを修正しないと拡大で損失が増える。", "wrong": "測定停止や責任転嫁は改善につながらない。", "id": "q50", "version": 1, "label": "自作"}];
+const LATEST=[{"kind": "公式発表", "date": "2026-12-25", "source": "PR TIMES（掲示板#94で共有）", "text": "公式PDFへ模試50問（基礎20・発展10・ケース20）が追加されたとの発表。これは過去問ではなく模試。", "url": "https://prtimes.com/main/html/rd/p/000000187.000155740.html"}];
 const KEY="strategist-prototype-v2";
 const OLD_KEY="strategist-prototype-v1";
+const PROD_KEY="strategist-prod-v1";
 function todayKey(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function addDays(key,n){const d=new Date(key+"T00:00:00");d.setDate(d.getDate()+n);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
 let currentDay=todayKey();
-// 履歴は消さず日ごとに保存する（#108）。破損・型不正は退避してから有効分だけ残す（#118②・#122②）。
 function isPlainObject(v){return !!v&&typeof v==="object"&&!Array.isArray(v);}
 function isChoiceIndex(v){return Number.isInteger(v)&&v>=0&&v<4;}
 function isChoiceId(v){return typeof v==="string"&&/^[A-Za-z0-9_-]+-[a-d]$/.test(v);}
-// 選択肢は固定IDで記録し、回答キーは問題ID＋版にする。旧版の回答は新版の採点に混ざらない（#122①）。
 function choiceId(item,j){return item.id+"-"+"abcd"[j];}
 function recordKey(item){return item.id+"@v"+item.version;}
 function sanitizeHistory(h){
@@ -152,55 +96,36 @@ function sanitizeHistory(h){
     if(!isPlainObject(dayData)){invalid=true;continue;}
     const cleanDay={};
     for(const [key,rec] of Object.entries(dayData)){
-      // キーと版・選択肢の所属が矛盾する記録は採点に使わず退避対象にする（#125②）
       const keyMatch=/^([A-Za-z0-9_-]+)@v([1-9]\d*)$/.exec(key);
       const legacyId=/^q\d+$/.test(key)?key:null;
       const ownerId=keyMatch?keyMatch[1]:legacyId;
-      if(isChoiceIndex(rec)){
-        if(/^\d+$/.test(key)){cleanDay[key]=rec;}
-        else invalid=true;
-        continue;
-      }
+      if(isChoiceIndex(rec)){if(/^\d+$/.test(key))cleanDay[key]=rec;else invalid=true;continue;}
       if(!isPlainObject(rec)||!ownerId){invalid=true;continue;}
       const versionOk=Number.isInteger(rec.version)&&rec.version>=1&&(!keyMatch||rec.version===Number(keyMatch[2]));
       const belongs=v=>typeof v==="string"&&new RegExp("^"+ownerId+"-[a-d]$").test(v);
-      // 明示的な選択肢IDがある場合は所属検証を優先し、旧firstへのフォールバックはしない（#128）。
-      // 旧firstも併存する場合は、IDと一致しない矛盾記録を除外・退避する。
-      const hasExplicitId=rec.firstChoiceId!==undefined;
-      const hasLegacyFirst=rec.first!==undefined;
-      const firstOk=hasExplicitId
-        ? belongs(rec.firstChoiceId)&&(!hasLegacyFirst||(isChoiceIndex(rec.first)&&rec.firstChoiceId===ownerId+"-"+"abcd"[rec.first]))
-        : isChoiceIndex(rec.first);
+      const hasExplicitId=rec.firstChoiceId!==undefined,hasLegacyFirst=rec.first!==undefined;
+      const firstOk=hasExplicitId?belongs(rec.firstChoiceId)&&(!hasLegacyFirst||(isChoiceIndex(rec.first)&&rec.firstChoiceId===ownerId+"-"+"abcd"[rec.first])):isChoiceIndex(rec.first);
       if(!versionOk||!firstOk){invalid=true;continue;}
       const clean={version:rec.version};
-      if(belongs(rec.firstChoiceId))clean.firstChoiceId=rec.firstChoiceId;
-      else clean.first=rec.first;
+      if(belongs(rec.firstChoiceId))clean.firstChoiceId=rec.firstChoiceId;else clean.first=rec.first;
       const reviewRaw=Array.isArray(rec.reviewChoiceIds)?rec.reviewChoiceIds:(Array.isArray(rec.review)?rec.review:[]);
-      if(rec.review!==undefined&&!Array.isArray(rec.review))invalid=true;
-      if(rec.reviewChoiceIds!==undefined&&!Array.isArray(rec.reviewChoiceIds))invalid=true;
       const reviewIds=[];
       for(const r of reviewRaw){
         if(belongs(r))reviewIds.push(r);
-        else if(isChoiceIndex(r)&&key.includes("@v"))reviewIds.push(key.split("@v")[0]+"-"+"abcd"[r]);
-        else if(isChoiceIndex(r))reviewIds.push(key+"-"+"abcd"[r]);
+        else if(isChoiceIndex(r))reviewIds.push(ownerId+"-"+"abcd"[r]);
         else invalid=true;
       }
-      clean.reviewChoiceIds=reviewIds;
-      cleanDay[key]=clean;
+      clean.reviewChoiceIds=reviewIds;cleanDay[key]=clean;
     }
     out[day]=cleanDay;
   }
   return {history:out,invalid};
 }
-function backupRaw(suffix,raw){
-  try{if(!localStorage.getItem(KEY+suffix))localStorage.setItem(KEY+suffix,raw);}catch(e){}
-}
+function backupRaw(suffix,raw){try{if(!localStorage.getItem(KEY+suffix))localStorage.setItem(KEY+suffix,raw);}catch(e){}}
 let loadFailed=false;
 function loadHistory(){
-  loadFailed=false;
-  let raw;
-  try{raw=localStorage.getItem(KEY);}
-  catch(e){loadFailed=true;return {};}
+  loadFailed=false;let raw;
+  try{raw=localStorage.getItem(KEY);}catch(e){loadFailed=true;return {};}
   if(!raw){
     const h={};let old=null;
     try{old=localStorage.getItem(OLD_KEY);}catch(e){loadFailed=true;return {};}
@@ -208,173 +133,246 @@ function loadHistory(){
     return sanitizeHistory(h).history;
   }
   try{
-    const h=JSON.parse(raw);
-    if(!isPlainObject(h))throw new Error("invalid shape");
+    const h=JSON.parse(raw);if(!isPlainObject(h))throw new Error("invalid shape");
     const {history:clean,invalid}=sanitizeHistory(h);
     if(invalid)backupRaw(".invalid-backup",raw);
     return clean;
-  }catch(e){
-    backupRaw(".corrupt-backup",raw);
-    return {};
-  }
+  }catch(e){backupRaw(".corrupt-backup",raw);return {};}
 }
 let history=loadHistory();
-function ensureDay(){
-  if(!isPlainObject(history[currentDay]))history[currentDay]={};
-  return history[currentDay];
-}
+function ensureDay(){if(!isPlainObject(history[currentDay]))history[currentDay]={};return history[currentDay];}
 let state=ensureDay();
-// 旧形式（state[番号]=選択肢番号／state[問題ID]={version,first}）を、版が一致する場合だけ
-// ID＋版キー＋選択肢固定IDへ移行する。版が違う旧回答はそのまま残し、採点には使わない（#122①）。
 function migrateState(){
   QUESTIONS.forEach((item,i)=>{
     const key=recordKey(item);
     const toId=v=>isChoiceId(v)?v:choiceId(item,v);
-    if(isChoiceIndex(state[i])&&!state[key]){
-      state[key]={version:item.version,firstChoiceId:choiceId(item,state[i]),reviewChoiceIds:[]};
-    }
+    if(isChoiceIndex(state[i])&&!state[key])state[key]={version:item.version,firstChoiceId:choiceId(item,state[i]),reviewChoiceIds:[]};
     if(isChoiceIndex(state[i]))delete state[i];
     const old=state[item.id];
     if(isPlainObject(old)&&old.version===item.version){
-      if(!state[key]){
-        state[key]={version:item.version,
-          firstChoiceId:toId(old.firstChoiceId!==undefined?old.firstChoiceId:old.first),
-          reviewChoiceIds:Array.isArray(old.reviewChoiceIds)?old.reviewChoiceIds.slice():[]};
-      }
+      if(!state[key])state[key]={version:item.version,firstChoiceId:toId(old.firstChoiceId!==undefined?old.firstChoiceId:old.first),reviewChoiceIds:Array.isArray(old.reviewChoiceIds)?old.reviewChoiceIds.slice():[]};
       delete state[item.id];
     }
     const rec=state[key];
-    if(isPlainObject(rec)&&rec.firstChoiceId===undefined&&isChoiceIndex(rec.first)){
-      rec.firstChoiceId=choiceId(item,rec.first);delete rec.first;
-    }
+    if(isPlainObject(rec)&&rec.firstChoiceId===undefined&&isChoiceIndex(rec.first)){rec.firstChoiceId=choiceId(item,rec.first);delete rec.first;}
     if(isPlainObject(rec)&&!Array.isArray(rec.reviewChoiceIds))rec.reviewChoiceIds=[];
   });
 }
 migrateState();
+// 本番版の追加状態（復習イベント・本気モード）。試作の回答履歴（KEY）はそのまま引き継ぐ。
+function loadProd(){
+  try{const p=JSON.parse(localStorage.getItem(PROD_KEY)||"null");
+    if(isPlainObject(p))return {events:Array.isArray(p.events)?p.events:[],serious:isPlainObject(p.serious)?p.serious:null};
+  }catch(e){}
+  return {events:[],serious:null};
+}
+let prod=loadProd();
 let lastSaveOk=true;
+function warn(msg){const w=document.getElementById("saveWarning");if(w){w.style.display=msg?"block":"none";w.textContent=msg||"";}}
 function save(){
-  if(loadFailed){
-    lastSaveOk=false;
-    const w=document.getElementById("saveWarning");
-    if(w){w.style.display="block";w.textContent="⚠️ 保存済みの回答を読み取れませんでした。元の記録を守るため、保存を止めています。画面を閉じると、今回の回答が消える可能性があります。";}
-    return false;
-  }
+  if(loadFailed){lastSaveOk=false;warn("⚠️ 保存済みの回答を読み取れませんでした。元の記録を守るため、保存を止めています。画面を閉じると、今回の回答が消える可能性があります。");return false;}
   history[currentDay]=state;
-  try{
-    localStorage.setItem(KEY,JSON.stringify(history));
-    lastSaveOk=true;
-    const w=document.getElementById("saveWarning");
-    if(w){w.style.display="none";w.textContent="";}
-    return true;
-  }catch(e){
-    // 保存できていないのに「保存」と見せない（#122②）
-    lastSaveOk=false;
-    const w=document.getElementById("saveWarning");
-    if(w){w.style.display="block";w.textContent="⚠️ 回答を保存できませんでした。画面を閉じると、回答が消える可能性があります。端末の空き容量などを確認してください。";}
-    return false;
-  }
+  try{localStorage.setItem(KEY,JSON.stringify(history));localStorage.setItem(PROD_KEY,JSON.stringify(prod));lastSaveOk=true;warn("");return true;}
+  catch(e){lastSaveOk=false;warn("⚠️ 回答を保存できませんでした。画面を閉じると、回答が消える可能性があります。端末の空き容量などを確認してください。");return false;}
 }
-// 複数タブ競合対策：回答前に保存済み最新状態を読み直し、他タブの回答を上書きしない（#122③）。
-// 前回保存に失敗している場合はメモリ上の回答を失わないよう読み直さない。
-function reloadFromStorage(){
-  if(!lastSaveOk)return;
-  history=loadHistory();
-  state=ensureDay();
-  migrateState();
-}
-window.addEventListener("storage",e=>{
-  if(e.key===KEY){reloadFromStorage();render();}
-});
-// 開いたまま日付をまたいだら、新しい日の分に切り替える（前日の履歴は保持）（#118②）
+function reloadFromStorage(){if(!lastSaveOk)return;history=loadHistory();state=ensureDay();migrateState();prod=loadProd();}
+window.addEventListener("storage",e=>{if(e.key===KEY||e.key===PROD_KEY){reloadFromStorage();renderAll();}});
 function checkDayRollover(){
   const t=todayKey();
-  if(t!==currentDay){
-    // 回答はクリック時に保存済み。古いタブのメモリを保存し直すと他タブの前日履歴を消すため、ここでは保存しない（#125①）
-    currentDay=t;
-    reloadFromStorage();
-    state=ensureDay();
-    migrateState();
-    render();
-  }
+  if(t!==currentDay){currentDay=t;reloadFromStorage();state=ensureDay();migrateState();commuteIndex=0;renderAll();}
 }
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkDayRollover();});
 window.addEventListener("focus",checkDayRollover);
-function withStorageLock(fn){
-  if(navigator.locks&&navigator.locks.request){
-    return navigator.locks.request(KEY,()=>fn());
+function withStorageLock(fn){if(navigator.locks&&navigator.locks.request)return navigator.locks.request(KEY,()=>fn());return fn();}
+
+// 復習キュー：誤答→翌日、正解が続くほど間隔を伸ばす（1日→3日→7日→完了）
+function reviewDueIds(){
+  const byId={};
+  for(const ev of prod.events){if(ev&&ev.id&&ev.date)(byId[ev.id]=byId[ev.id]||[]).push(ev);}
+  // 試作時代の回答も復習対象に含める（今日より前の初回誤答）
+  for(const [day,dayData] of Object.entries(history)){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||day>=currentDay)continue;
+    for(const item of QUESTIONS){
+      const rec=dayData[recordKey(item)];
+      if(rec&&rec.firstChoiceId&&(byId[item.id]||[]).every(e=>e.date!==day))
+        (byId[item.id]=byId[item.id]||[]).push({id:item.id,date:day,correct:rec.firstChoiceId===choiceId(item,item.answer)});
+    }
   }
-  return fn();
+  const due=[];
+  for(const [id,evs] of Object.entries(byId)){
+    evs.sort((a,b)=>a.date<b.date?-1:1);
+    let streak=0,last=null;
+    for(const e of evs){streak=e.correct?streak+1:0;last=e;}
+    if(!last)continue;
+    const interval=streak===0?1:streak===1?3:streak===2?7:null;
+    if(interval!==null&&addDays(last.date,interval)<=currentDay&&last.date<currentDay)due.push(id);
+  }
+  return due;
 }
-const quiz=document.getElementById("quiz");
-let lastSection="";
-QUESTIONS.forEach((item,i)=>{
-  if(item.section!==lastSection){lastSection=item.section;
-    const h=document.createElement("h2");h.textContent=sectionIcon(item.section)+" "+item.section;quiz.appendChild(h);}
+function seededShuffle(arr,seedStr){
+  let s=0;for(const c of seedStr)s=(s*31+c.charCodeAt(0))>>>0;
+  const a=arr.slice();
+  for(let i=a.length-1;i>0;i--){s=(s*1103515245+12345)>>>0;const j=s%(i+1);[a[i],a[j]]=[a[j],a[i]];}
+  return a;
+}
+function commuteSet(){
+  const due=reviewDueIds().map(id=>QUESTIONS.find(q=>q.id===id)).filter(Boolean).slice(0,3);
+  const rest=seededShuffle(QUESTIONS.filter(q=>!due.includes(q)),currentDay);
+  return due.concat(rest).slice(0,10).map((item,i)=>({item,section:i<due.length||i<3?"復習（10分）":i<8?"新規／弱点（15分）":"ケース（10分）"}));
+}
+let commuteIndex=0;
+function firstIdOf(item){const rec=state[recordKey(item)];return rec&&rec.version===item.version&&typeof rec.firstChoiceId==="string"&&rec.firstChoiceId.startsWith(item.id+"-")?rec.firstChoiceId:undefined;}
+function renderCommute(){
+  const set=commuteSet();
+  if(commuteIndex>=set.length)commuteIndex=set.length-1;
+  let answered=0,correct=0;
+  for(const {item} of set){const f=firstIdOf(item);if(f!==undefined){answered++;if(f===choiceId(item,item.answer))correct++;}}
+  document.getElementById("bar").style.width=(answered/set.length*100)+"%";
+  document.getElementById("score").textContent=answered?`${answered}/${set.length}問・初回正解${correct}問（初回正答率${Math.round(correct/answered*100)}%）`:`0/${set.length}問`;
+  const st=document.getElementById("status");
+  if(answered>=3&&answered<set.length)st.innerHTML='<span class="done">3問できたね。今日の分は完了！</span> 余裕があれば、このまま続けよう。';
+  else if(answered===set.length)st.innerHTML='<span class="done">今日の通勤分、全部完了！おつかれさま。</span>';
+  else st.textContent="疲れた日は3問で完了OK。";
+  const due=reviewDueIds();
+  document.getElementById("reviewInfo").textContent=due.length?`🔁 復習キュー：今日が期限の問題が${due.length}問あるよ（今日のセットに優先して入れたよ）。`:"🔁 復習キュー：今日が期限の問題はないよ。";
+  if(answered>0)document.getElementById("welcome").textContent=lastSaveOk?"おかえり。前回の続きから始められるよ（回答はこの端末に保存）。":"おかえり。今は回答を保存できていないよ。上の警告を確認してね。";
+  const {item,section}=set[commuteIndex];
+  const firstId=firstIdOf(item),answerId=choiceId(item,item.answer);
+  const quiz=document.getElementById("quiz");quiz.innerHTML="";
   const card=document.createElement("div");card.className="card";
-  card.innerHTML=`<span class="tag self">${item.label}</span><span class="tag">${item.chapter}</span>
-    <div class="q">Q${i+1}. ${item.q}</div>`;
+  card.innerHTML=`<div class="small">${section} ・ ${commuteIndex+1}/${set.length}問目</div>
+    <span class="tag self">${item.label}</span><span class="tag">${item.chapter}</span><span class="tag">v${item.version}</span>
+    <div class="q">${item.q}</div>`;
   item.choices.forEach((c,j)=>{
     const b=document.createElement("button");b.className="choice";b.textContent="ABCD"[j]+". "+c;
+    if(firstId!==undefined){if(choiceId(item,j)===answerId)b.classList.add("correct");else if(choiceId(item,j)===firstId)b.classList.add("wrong");}
     b.onclick=()=>withStorageLock(()=>{
-      checkDayRollover();
-      reloadFromStorage();
-      const key=recordKey(item);
-      const rec=state[key];
+      checkDayRollover();reloadFromStorage();
+      const key=recordKey(item),rec=state[key];
       if(!rec||!isChoiceId(rec.firstChoiceId)){
-        // 初回回答はID＋版キーで確定し、以後上書きしない（#118①・#122①）
         state[key]={version:item.version,firstChoiceId:choiceId(item,j),reviewChoiceIds:[]};
+        prod.events.push({id:item.id,date:currentDay,correct:j===item.answer,mode:"commute"});
       }else{
-        // 再選択は再学習として別に記録し、初回正答には影響させない
         if(!Array.isArray(rec.reviewChoiceIds))rec.reviewChoiceIds=[];
         rec.reviewChoiceIds.push(choiceId(item,j));
       }
-      save();render();
+      save();renderAll();
     });
     card.appendChild(b);
   });
-  const exp=document.createElement("div");exp.className="exp";exp.id="exp"+i;
-  exp.innerHTML=`<div><b>結論：</b>${item.conclusion}</div><div><b>根拠：</b>${item.reason}</div><div><b>誤答理由：</b>${item.wrong}</div><div class="small" id="reviewNote${i}"></div>`;
-  card.appendChild(exp);quiz.appendChild(card);
-});
-function sectionIcon(s){return s.startsWith("復習")?"🔁":s.startsWith("新規")?"🌱":"🧩";}
-function render(){
-  if(loadFailed){
-    const w=document.getElementById("saveWarning");
-    if(w){w.style.display="block";w.textContent="⚠️ 保存済みの回答を読み取れませんでした。元の記録を守るため、保存を止めています。画面を閉じると、今回の回答が消える可能性があります。";}
-  }
-  let answered=0,correct=0;
-  const cards=quiz.querySelectorAll(".card");
-  QUESTIONS.forEach((item,i)=>{
-    // 現在の版のキーだけを採点する。旧版の回答は混ざらない（#122①）
+  if(firstId!==undefined){
     const rec=state[recordKey(item)];
-    const firstId=(rec&&rec.version===item.version&&typeof rec.firstChoiceId==="string"&&rec.firstChoiceId.startsWith(item.id+"-"))?rec.firstChoiceId:undefined;
-    const answerId=choiceId(item,item.answer);
-    const btns=cards[i].querySelectorAll(".choice");
-    btns.forEach((b,j)=>{b.classList.remove("correct","wrong");
-      if(firstId!==undefined){if(choiceId(item,j)===answerId)b.classList.add("correct");
-        else if(choiceId(item,j)===firstId)b.classList.add("wrong");}});
-    document.getElementById("exp"+i).classList.toggle("show",firstId!==undefined);
-    const note=document.getElementById("reviewNote"+i);
-    if(note){
-      const review=(rec&&Array.isArray(rec.reviewChoiceIds))?rec.reviewChoiceIds:[];
-      note.textContent=review.length?`再学習で選び直し ${review.length}回（初回回答は保持され、正答率には影響しません）`:"";
-    }
-    if(firstId!==undefined){answered++;if(firstId===answerId)correct++;}
-  });
-  document.getElementById("bar").style.width=(answered/QUESTIONS.length*100)+"%";
-  // 最低達成（3問）と初回正答率を分けて表示する（#118④の一部）
-  document.getElementById("score").textContent=answered?`${answered}/${QUESTIONS.length}問・初回正解${correct}問（初回正答率${Math.round(correct/answered*100)}%）`:`0/${QUESTIONS.length}問`;
-  const st=document.getElementById("status");
-  if(answered>=3&&answered<QUESTIONS.length)st.innerHTML='<span class="done">3問できたね。今日の分は完了！</span> 余裕があれば、このまま続けよう。';
-  else if(answered===QUESTIONS.length)st.innerHTML='<span class="done">今日の通勤分、全部完了！おつかれさま。</span>';
-  else st.textContent="疲れた日は3問で完了OK。";
-  if(answered>0)document.getElementById("welcome").textContent=lastSaveOk?"おかえり。前回の続きから始められるよ（回答はこの端末に保存）。":"おかえり。今は回答を保存できていないよ。上の警告を確認してね。";
+    const exp=document.createElement("div");exp.className="exp";
+    exp.innerHTML=`<div><b>結論：</b>${item.conclusion}</div><div><b>根拠：</b>${item.reason}</div><div><b>誤答理由：</b>${item.wrong}</div>
+      <div class="small">${rec&&rec.reviewChoiceIds&&rec.reviewChoiceIds.length?`再学習で選び直し ${rec.reviewChoiceIds.length}回（初回回答は保持され、正答率には影響しません）`:""}</div>`;
+    card.appendChild(exp);
+  }
+  const nav=document.createElement("div");nav.className="nav";
+  const prev=document.createElement("button");prev.textContent="← 前の問題";prev.disabled=commuteIndex===0;
+  prev.onclick=()=>{commuteIndex--;renderCommute();};
+  const nextUn=document.createElement("button");nextUn.textContent="次の未回答へ";
+  nextUn.onclick=()=>{const idx=set.findIndex((s,i)=>i>commuteIndex&&firstIdOf(s.item)===undefined);
+    const wrap=set.findIndex(s=>firstIdOf(s.item)===undefined);
+    commuteIndex=idx>=0?idx:(wrap>=0?wrap:commuteIndex);renderCommute();};
+  const next=document.createElement("button");next.textContent="次の問題 →";next.disabled=commuteIndex===set.length-1;
+  next.onclick=()=>{commuteIndex++;renderCommute();};
+  nav.append(prev,nextUn,next);card.appendChild(nav);
+  quiz.appendChild(card);
 }
-document.getElementById("reset").onclick=()=>withStorageLock(()=>{checkDayRollover();reloadFromStorage();state={};save();render();});
+
+// 本気モード：90分50問。回答中は正誤を出さず、終了後に章別分析と誤答一覧を出す。
+let seriousTimer=null;
+function seriousOrder(){return seededShuffle(QUESTIONS,"serious-"+(prod.serious?prod.serious.startedAt:""));}
+function renderSerious(){
+  const body=document.getElementById("seriousBody");body.innerHTML="";
+  const s=prod.serious;
+  if(!s||s.finished){
+    if(s&&s.finished)body.appendChild(seriousResult(s));
+    const b=document.createElement("button");b.textContent=s?"もう一度 本気モードを始める（90分・50問）":"本気モードを始める（90分・50問）";
+    b.onclick=()=>withStorageLock(()=>{reloadFromStorage();
+      prod.serious={startedAt:new Date().toISOString(),answers:{},index:0,finished:false};
+      save();renderSerious();});
+    body.appendChild(b);return;
+  }
+  const order=seriousOrder();
+  const idx=Math.min(s.index||0,order.length-1),item=order[idx];
+  const remain=Math.max(0,90*60-Math.floor((Date.now()-new Date(s.startedAt).getTime())/1000));
+  const head=document.createElement("div");head.className="card";
+  head.innerHTML=`<div class="timer" id="timer">${String(Math.floor(remain/60)).padStart(2,"0")}:${String(remain%60).padStart(2,"0")}</div>
+    <div class="small">${idx+1}/${order.length}問目 ・ 回答済み ${Object.keys(s.answers).length}問</div>
+    <span class="tag self">${item.label}</span><span class="tag">${item.chapter}</span><span class="tag">v${item.version}</span>
+    <div class="q">${item.q}</div>`;
+  item.choices.forEach((c,j)=>{
+    const b=document.createElement("button");b.className="choice"+(s.answers[item.id]===j?" selected":"");
+    b.textContent="ABCD"[j]+". "+c;
+    b.onclick=()=>withStorageLock(()=>{reloadFromStorage();
+      if(prod.serious&&!prod.serious.finished){prod.serious.answers[item.id]=j;save();}
+      renderSerious();});
+    head.appendChild(b);
+  });
+  const nav=document.createElement("div");nav.className="nav";
+  const prev=document.createElement("button");prev.textContent="← 前の問題";prev.disabled=idx===0;
+  prev.onclick=()=>{prod.serious.index=idx-1;save();renderSerious();};
+  const next=document.createElement("button");next.textContent="次の問題 →";next.disabled=idx===order.length-1;
+  next.onclick=()=>{prod.serious.index=idx+1;save();renderSerious();};
+  const fin=document.createElement("button");fin.textContent="採点する";
+  fin.onclick=()=>withStorageLock(()=>{reloadFromStorage();finishSerious();});
+  nav.append(prev,next,fin);head.appendChild(nav);
+  body.appendChild(head);
+  clearInterval(seriousTimer);
+  seriousTimer=setInterval(()=>{
+    const t=document.getElementById("timer");if(!t){clearInterval(seriousTimer);return;}
+    const r=Math.max(0,90*60-Math.floor((Date.now()-new Date(prod.serious.startedAt).getTime())/1000));
+    t.textContent=String(Math.floor(r/60)).padStart(2,"0")+":"+String(r%60).padStart(2,"0");
+    if(r===0){clearInterval(seriousTimer);withStorageLock(()=>{reloadFromStorage();finishSerious();});}
+  },1000);
+}
+function finishSerious(){
+  const s=prod.serious;if(!s||s.finished){renderSerious();return;}
+  s.finished=true;s.finishedAt=new Date().toISOString();
+  for(const item of QUESTIONS){
+    if(s.answers[item.id]!==undefined)
+      prod.events.push({id:item.id,date:currentDay,correct:s.answers[item.id]===item.answer,mode:"serious"});
+  }
+  save();renderAll();
+}
+function seriousResult(s){
+  const div=document.createElement("div");div.className="card";
+  let correct=0,answered=0;const byChapter={};
+  for(const item of QUESTIONS){
+    byChapter[item.chapter]=byChapter[item.chapter]||{a:0,c:0};
+    if(s.answers[item.id]!==undefined){answered++;byChapter[item.chapter].a++;
+      if(s.answers[item.id]===item.answer){correct++;byChapter[item.chapter].c++;}}
+  }
+  let html=`<div class="q">結果：${correct}/${QUESTIONS.length}問正解（回答${answered}問・正答率${answered?Math.round(correct/answered*100):0}%）</div>
+    <table><tr><th>章</th><th>正解/回答</th></tr>`;
+  for(const [ch,v] of Object.entries(byChapter))html+=`<tr><td>${ch}</td><td>${v.c}/${v.a}</td></tr>`;
+  html+="</table><h2>誤答・未回答の復習</h2>";
+  const wrongs=QUESTIONS.filter(item=>s.answers[item.id]!==item.answer);
+  if(!wrongs.length)html+="<p>全問正解！おつかれさま🎉</p>";
+  for(const item of wrongs){
+    html+=`<div class="exp"><span class="tag">${item.chapter}</span><div class="q">${item.q}</div>
+      <div>正解：${"ABCD"[item.answer]}. ${item.choices[item.answer]}</div>
+      <div><b>結論：</b>${item.conclusion}</div><div><b>根拠：</b>${item.reason}</div><div><b>誤答理由：</b>${item.wrong}</div></div>`;
+  }
+  html+='<p class="small">誤答は復習キューに入り、翌日から通勤モードに優先表示されるよ。</p>';
+  div.innerHTML=html;return div;
+}
+function renderLatest(){
+  const c=document.getElementById("latestCard");
+  c.innerHTML=LATEST.map(n=>`<div><span class="tag">${n.kind}</span><span class="small">${n.date} ・ 出典：${n.source}</span>
+    <p>${n.text}</p>${n.url?`<p><a href="${n.url}" target="_blank" rel="noopener">出典を見る</a></p>`:""}</div>`).join("<hr>")
+    +'<p class="small">毎日収集→差分検知→根拠検証→反映。検証できたものだけをここに載せ、失敗した日は旧版を保持する。</p>';
+}
+function renderAll(){renderCommute();renderSerious();renderLatest();
+  if(loadFailed)warn("⚠️ 保存済みの回答を読み取れませんでした。元の記録を守るため、保存を止めています。画面を閉じると、今回の回答が消える可能性があります。");}
+document.getElementById("reset").onclick=()=>withStorageLock(()=>{checkDayRollover();reloadFromStorage();state={};commuteIndex=0;save();renderAll();});
 const mc=document.getElementById("modeCommute"),ms=document.getElementById("modeSerious");
-mc.onclick=()=>{mc.classList.add("active");ms.classList.remove("active");document.getElementById("seriousNote").style.display="none";};
-ms.onclick=()=>{ms.classList.add("active");mc.classList.remove("active");document.getElementById("seriousNote").style.display="block";};
-render();
+mc.onclick=()=>{mc.classList.add("active");ms.classList.remove("active");
+  document.getElementById("commuteView").style.display="block";document.getElementById("seriousView").style.display="none";};
+ms.onclick=()=>{ms.classList.add("active");mc.classList.remove("active");
+  document.getElementById("commuteView").style.display="none";document.getElementById("seriousView").style.display="block";renderSerious();};
+renderAll();
 </script>
 </body>
 </html>
