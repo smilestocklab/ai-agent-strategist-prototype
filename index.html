@@ -295,12 +295,19 @@ function sanitizeProd(p){
         }
         if(itemsOk&&!answerInvalid)serious.items=items;
         else{invalid=true;serious.held=true;serious.answers={};}
-      }else if(typeof s.attemptId==="string"||answerInvalid){
-        // attemptId付き（新形式）でitems欠落、または無効な回答キーは保留（旧形式の再生成で採点しない）
+      }else if(answerInvalid||(typeof s.attemptId==="string"&&s.attemptId!=="legacy-"+s.startedAt)){
+        // 新形式（att-等のattemptId付き）でitems欠落、または無効な回答キーは保留（再生成で採点しない）
         invalid=true;serious.held=true;serious.answers={};
+      }else{
+        // 旧形式（attemptIdなし、または固定IDだけ先行保存された状態）は、固定IDと復元itemsを
+        // 同時に確定する。IDだけ保存されると次回起動でitems欠落として保留されてしまうため。
+        serious.attemptId="legacy-"+s.startedAt;
+        serious.items=buildLegacySeriousItems(s.startedAt);
+        for(const [qid,cid] of Object.entries(answers)){
+          const entry=serious.items.find(i=>i.id===qid);
+          if(!entry||!entry.choiceIds.includes(cid)){invalid=true;serious.held=true;serious.answers={};break;}
+        }
       }
-      // 旧形式（attemptIdなし）にも固定IDを付与し、全操作で必ず照合する（別タブの新模試を誤って終了させない）
-      if(!serious.attemptId)serious.attemptId="legacy-"+s.startedAt;
     }else invalid=true;
   }
   let commute=null;
@@ -332,7 +339,7 @@ let tabBlocked=false;
 function warn(msg){const w=document.getElementById("saveWarning");if(w){w.style.display=msg?"block":"none";w.textContent=msg||"";}}
 function storageWarnText(){return "⚠️ 保存済みの記録を読み取れませんでした。元の記録を守るため、保存を止めています（壊れた記録は退避済みです）。画面を閉じると、今回の回答が消える可能性があります。";}
 function save(){
-  if(tabBlocked){lastSaveOk=false;warn("⚠️ このブラウザでは安全に保存できないため、保存を止めています（回答は画面を閉じると消えます）。");return false;}
+  if(tabBlocked){lastSaveOk=false;warn("⚠️ このブラウザでは安全に保存できないため、メモリモードで動作しています（回答は保存されず、画面を閉じると消えます）。");return false;}
   if(loadFailed||prodLoadFailed){lastSaveOk=false;saveBlocked=true;warn(storageWarnText());return false;}
   if(saveBlocked){lastSaveOk=false;warn("⚠️ 保存に失敗したため、最新状態を再読み込みするまで保存を止めています。");return false;}
   history[currentDay]=state;
@@ -346,6 +353,9 @@ function save(){
     lastSaveOk=false;saveBlocked=true;warn("⚠️ 回答を保存できませんでした。他のタブの最新状態を守るため、再読み込みするまで保存を止めています（保存できなかった回答は消える可能性があります）。端末の空き容量などを確認してください。");return false;}
 }
 function reloadFromStorage(){
+  // 非Web Locks環境（メモリモード）では保存していないため、読み直すと進行中の回答が消える。
+  // 初期読み込み済みの状態をそのまま使い、画面内だけで完結させる。
+  if(tabBlocked)return true;
   // 保存失敗後でも必ず最新状態を読み直す（古いタブの上書きで他タブの回答を消さない）
   history=loadHistory();state=ensureDay();migrateState();prod=loadProd();
   if(loadFailed||prodLoadFailed){saveBlocked=true;lastSaveOk=false;warn(storageWarnText());return false;}
@@ -373,7 +383,7 @@ function withStorageLock(fn){
   if(navigator.locks&&navigator.locks.request)return;
   tabBlocked=true;
   const notice=document.getElementById("tabNotice");
-  if(notice)notice.textContent="※このブラウザでは複数タブの同時利用を防ぐ仕組み（Web Locks）が使えないため、記録を守る目的で保存を止めています。回答はこの画面を閉じると消えます。対応ブラウザで開いてください。";
+  if(notice)notice.textContent="※このブラウザでは複数タブの同時利用を防ぐ仕組み（Web Locks）が使えないため、記録を守る目的で保存を止めています（メモリモード：この画面内では最後まで進められますが、回答は保存されず、画面を閉じると消えます）。記録を残す場合は対応ブラウザで開いてください。";
 })();
 // 復習キュー：誤答→翌日、正解が続くほど間隔を伸ばす（1日→3日→7日→完了）
 function reviewDueIds(){
@@ -497,15 +507,18 @@ function renderCommute(){
 let seriousTimer=null;
 const SERIOUS_LIMIT_MS=90*60*1000;
 function seriousExpired(s){return !!s&&Date.now()-new Date(s.startedAt).getTime()>=SERIOUS_LIMIT_MS;}
-function ensureSeriousItems(s){
-  if(!s.attemptId)s.attemptId="legacy-"+s.startedAt;
-  if(s.items&&s.items.length)return s.items;
+function buildLegacySeriousItems(startedAt){
   // 旧形式（itemsなし）の模試：旧来の順序・選択肢表示順をそのまま固定する
-  s.items=seededShuffle(QUESTIONS,"serious-"+s.startedAt).map(item=>{
+  return seededShuffle(QUESTIONS,"serious-"+startedAt).map(item=>{
     if(REWRITTEN_IDS.has(item.id)){const old=LEGACY_V1_5D[item.id];
       return {id:item.id,version:1,chapter:old.chapter,choiceIds:["a","b","c","d"].map(l=>item.id+"-"+l),answerChoiceId:item.id+"-"+"abcd"[old.answer]};}
     return {id:item.id,version:item.version,chapter:item.chapter,
     choiceIds:["a","b","c","d"].map(l=>migrateChoiceIdV1(item.id+"-"+l)),answerChoiceId:choiceId(item,item.answer)};});
+}
+function ensureSeriousItems(s){
+  if(!s.attemptId)s.attemptId="legacy-"+s.startedAt;
+  if(s.items&&s.items.length)return s.items;
+  s.items=buildLegacySeriousItems(s.startedAt);
   return s.items;
 }
 function questionForEntry(entry){
