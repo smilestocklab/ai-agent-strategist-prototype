@@ -356,10 +356,16 @@ function reloadFromStorage(){
   // 非Web Locks環境（メモリモード）では保存していないため、読み直すと進行中の回答が消える。
   // 初期読み込み済みの状態をそのまま使い、画面内だけで完結させる。
   if(tabBlocked)return true;
-  // 保存失敗後でも必ず最新状態を読み直す（古いタブの上書きで他タブの回答を消さない）
+  // 保存失敗後でも必ず最新状態を読み直す（古いタブの上書きで他タブの回答を消さない）。
+  // ただしこれはページ再読み込みではないので、保存失敗による停止（saveBlocked）と
+  // 警告は解除しない。失敗した回答は失われているため、警告を消して保存を再開すると
+  // 保存できたように見えてしまう。解除はページ再読み込み時のみ。
+  const wasSaveBlocked=saveBlocked;
   history=loadHistory();state=ensureDay();migrateState();prod=loadProd();
   if(loadFailed||prodLoadFailed){saveBlocked=true;lastSaveOk=false;warn(storageWarnText());return false;}
-  saveBlocked=false;lastSaveOk=true;warn("");
+  if(wasSaveBlocked){saveBlocked=true;lastSaveOk=false;
+    warn("⚠️ 保存に失敗したため、再読み込みするまで保存は止まります。この回答は保存されていません。");}
+  else{saveBlocked=false;lastSaveOk=true;warn("");}
   if(prod.commute&&prod.commute.date===currentDay)commuteIndex=prod.commute.index;
   return true;
 }
@@ -542,7 +548,12 @@ function renderSerious(){
     note.innerHTML='<div class="q">⚠️ 保存済みの模試データに不整合があったため、保留しています（元の記録は退避済みです）。</div><p class="small">この模試は採点できませんが、新しい模試は始められます。下のボタンからどうぞ。</p>';
     body.appendChild(note);
     const b=document.createElement("button");b.textContent="新しく本気モードを始める（90分・50問）";
-    b.onclick=()=>withStorageLock(()=>{reloadFromStorage();startSerious();});
+    const heldAttemptId=s.attemptId,heldStartedAt=s.startedAt;
+    b.onclick=()=>withStorageLock(()=>{reloadFromStorage();
+      // 別タブで保留が解消され新模試が始まっていたら、古いボタンで上書きしない。
+      // 表示していた保留模試そのものが最新状態でも保留中の場合だけ開始する。
+      if(!prod.serious||!prod.serious.held||prod.serious.attemptId!==heldAttemptId||prod.serious.startedAt!==heldStartedAt){renderSerious();return;}
+      startSerious();});
     body.appendChild(b);return;
   }
   if(s&&!s.finished&&seriousExpired(s)){withStorageLock(()=>finishSerious(s.attemptId));return;}
@@ -649,7 +660,8 @@ function renderLatest(){
     +'<p class="small">※毎日自動収集は未実装です。現状は手動で確認した出典・日付つき情報だけをここに載せています。自動収集（収集→差分検知→根拠検証→反映、失敗時は旧版保持）は今後の実装予定です。</p>';
 }
 function renderAll(){renderCommute();renderSerious();renderLatest();
-  if(loadFailed||prodLoadFailed)warn(storageWarnText());}
+  if(loadFailed||prodLoadFailed)warn(storageWarnText());
+  else if(saveBlocked)warn("⚠️ 保存に失敗したため、再読み込みするまで保存は止まります。この回答は保存されていません。");}
 document.getElementById("reset").onclick=()=>withStorageLock(()=>{checkDayRollover();reloadFromStorage();state={};commuteIndex=0;if(prod.commute&&prod.commute.date===currentDay)prod.commute.index=0;save();renderAll();});
 const mc=document.getElementById("modeCommute"),ms=document.getElementById("modeSerious");
 mc.onclick=()=>{mc.classList.add("active");ms.classList.remove("active");
